@@ -30,3 +30,10 @@ Backend REST API untuk aplikasi **LaporRT**.
 ├── .env.example               # Template variabel environment
 ├── go.mod
 └── go.sum
+
+## Menyiapkan & Membuat Ulang Database Lokal
+
+1. Pastikan variabel `DB_PATH` dan kredensial admin (`ADMIN_NAME`, `ADMIN_USERNAME`, `ADMIN_HOUSE_NUMBER`, `ADMIN_PASSWORD`) sudah diisi di berkas `.env`.
+2. Jalankan perintah berikut untuk mengeksekusi migrasi SQL (5 tabel) sekaligus membuat akun admin:
+   ```bash
+   go run ./cmd/seed

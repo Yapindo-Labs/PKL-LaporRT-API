@@ -2,8 +2,10 @@ package config
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -31,4 +33,37 @@ func NewSQLite(cfg *Config) (*sql.DB, error) {
 	}
 
 	return db, nil
+}
+
+func RunMigrations(db *sql.DB, migrationsDir string) error {
+	entries, err := os.ReadDir(migrationsDir)
+	if err != nil {
+		return fmt.Errorf("gagal membaca direktori migrasi %s: %w", migrationsDir, err)
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+
+		sqlPath := filepath.Join(migrationsDir, entry.Name())
+		content, err := os.ReadFile(sqlPath)
+		if err != nil {
+			return fmt.Errorf("gagal membaca berkas migrasi %s: %w", entry.Name(), err)
+		}
+
+		if _, err := tx.Exec(string(content)); err != nil {
+			return fmt.Errorf("gagal mengeksekusi migrasi %s: %w", entry.Name(), err)
+		}
+	}
+
+	return tx.Commit()
 }

@@ -13,6 +13,10 @@ type Config struct {
 	DBPath             string
 	JWTSecret          string
 	CORSAllowedOrigins []string
+	AdminName          string
+	AdminUsername      string
+	AdminHouseNumber   string
+	AdminPassword      string
 }
 
 func Load() *Config {
@@ -46,10 +50,31 @@ func Load() *Config {
 		}
 	}
 
+	adminName := strings.TrimSpace(os.Getenv("ADMIN_NAME"))
+	if adminName == "" {
+		adminName = "Admin RT"
+	}
+
+	adminUsername := strings.TrimSpace(os.Getenv("ADMIN_USERNAME"))
+	if adminUsername == "" {
+		adminUsername = "admin"
+	}
+
+	adminHouseNumber := strings.TrimSpace(os.Getenv("ADMIN_HOUSE_NUMBER"))
+	if adminHouseNumber == "" {
+		adminHouseNumber = "RT-01"
+	}
+
+	adminPassword := strings.TrimSpace(os.Getenv("ADMIN_PASSWORD"))
+
 	return &Config{
 		AppPort:            port,
 		DBPath:             dbPath,
 		JWTSecret:          jwtSecret,
 		CORSAllowedOrigins: origins,
+		AdminName:          adminName,
+		AdminUsername:      adminUsername,
+		AdminHouseNumber:   adminHouseNumber,
+		AdminPassword:      adminPassword,
 	}
 }
