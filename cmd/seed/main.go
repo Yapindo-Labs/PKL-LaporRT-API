@@ -1,0 +1,65 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"log"
+	"os"
+
+	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/config"
+	"golang.org/x/crypto/bcrypt"
+)
+
+func main() {
+	reset := flag.Bool("reset", false, "Hapus file database lama lalu buat ulang dari awal")
+	flag.Parse()
+
+	cfg := config.Load()
+
+	if cfg.AdminPassword == "" {
+		log.Fatal("ADMIN_PASSWORD wajib diisi di file .env sebelum menjalankan seed")
+	}
+
+	if *reset {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			if err := os.Remove(cfg.DBPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Fatalf("Gagal menghapus file database lama (%s): %v", cfg.DBPath+suffix, err)
+			}
+		}
+		log.Printf("Database lama berhasil dihapus: %s", cfg.DBPath)
+	}
+
+	db, err := config.NewSQLite(cfg)
+	if err != nil {
+		log.Fatalf("Gagal membuka koneksi SQLite: %v", err)
+	}
+	defer func() {
+		_ = db.Close()
+	}()
+
+	if err := config.RunMigrations(db, "migrations"); err != nil {
+		log.Fatalf("Gagal menjalankan migrasi SQL: %v", err)
+	}
+
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(cfg.AdminPassword), bcrypt.DefaultCost)
+	if err != nil {
+		log.Fatalf("Gagal melakukan hash password admin: %v", err)
+	}
+
+	query := `
+		INSERT INTO users (name, house_number, username, password_hash, role, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 'admin', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		ON CONFLICT(username) DO UPDATE SET
+			name = excluded.name,
+			house_number = excluded.house_number,
+			password_hash = excluded.password_hash,
+			role = 'admin',
+			updated_at = CURRENT_TIMESTAMP;
+	`
+
+	if _, err := db.Exec(query, cfg.AdminName, cfg.AdminHouseNumber, cfg.AdminUsername, string(hashedPassword)); err != nil {
+		log.Fatalf("Gagal menyimpan akun admin: %v", err)
+	}
+
+	log.Printf("Migrasi selesai dan akun admin '%s' siap digunakan pada %s", cfg.AdminUsername, cfg.DBPath)
+}
