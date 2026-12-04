@@ -1,78 +1,89 @@
-# API Contract — LaporRT v2
+# API Contract - LaporRT v2
 
-Spesifikasi resmi REST API antara **Backend (`PKL-LaporRT-API`)** dan **Frontend (`PKL-LaporRT-Web`)**.
+Dokumen kontrak API buat acuan bareng antara Backend (`PKL-LaporRT-API`) dan Frontend (`PKL-LaporRT-Web`).
+Selama endpoint BE belum siap, FE bisa bikin mock data ngikutin bentuk request & response di bawah ini. Kalau nanti ada perubahan field atau status code, update dulu file ini lewat PR dan pastiin sama-sama approve.
 
 ---
 
-## 1. Informasi Umum
+## 1. Aturan Umum
 
 - **Base URL:** `http://localhost:8080/api/v1`
-- **Content-Type:** `application/json`
-- **Timestamp:** ISO-8601 UTC (`2026-12-03T08:30:00Z`), tanggal statistik (`2026-12-03`).
-- **Autentikasi:** `Authorization: Bearer <jwt_token>` (masa berlaku token **24 jam**).
-- **Empty Array:** List kosong wajib dikembalikan sebagai `[]`, bukan `null`.
+- **Format Data:** JSON (`Content-Type: application/json`)
+- **Auth:** Pakai header `Authorization: Bearer <token>` (JWT berlaku 24 jam).
+- **Format Waktu:** Timestamp disimpan dan dikirim dalam ISO-8601 UTC (`2026-12-03T08:30:00Z`). Khusus pengelompokan tanggal harian pada statistik admin menggunakan zona waktu **WIB (`Asia/Jakarta`, UTC+7)** dengan format `YYYY-MM-DD`.
+- **List Kosong:** Kalau data list kosong, BE wajib balikin array kosong `[]`, jangan `null` (biar FE aman pas render/map).
 
-### Format Standar Response
+### Format Dasar Response
 
-```jsonc
-// Sukses (Single / Action)
-{ "data": { ... } }
-
-// Sukses (List + Pagination)
+```json
+// Sukses (data satuan / aksi)
 {
-  "data": [ ... ],
-  "meta": { "page": 1, "per_page": 10, "total": 42 }
+  "data": { ... }
 }
 
-// Error (Semua status 4xx / 5xx)
-{ "error": "Pesan kesalahan untuk pengguna" }
+// Sukses (list pakai pagination)
+{
+  "data": [ ... ],
+  "meta": {
+    "page": 1,
+    "per_page": 10,
+    "total": 42
+  }
+}
+
+// Error (semua 4xx & 5xx)
+{
+  "error": "Pesan error buat ditampilin ke user"
+}
 ```
+*Catatan: Detail error teknis/SQL cukup di-log di terminal server, jangan dikirim ke field `error`.*
 
 ---
 
-## 2. Peta Fitur Frontend → Endpoint Backend
+## 2. Mapping Fitur FE ke Endpoint
 
-Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endpoint API:
+Gambaran buat FE nembak endpoint sesuai halaman & role user:
 
-| Halaman / Fitur FE | Role | Aksi Pengguna | Method & Endpoint |
+| Halaman / Fitur di Web | Role | Kebutuhan / Aksi | Endpoint |
 | :--- | :--- | :--- | :--- |
-| **Daftar (`/register`)** | Publik | Registrasi akun warga baru | `POST /api/v1/auth/register` |
-| **Masuk (`/login`)** | Publik | Login & simpan token ke httpOnly cookie | `POST /api/v1/auth/login` |
-| **Profil (`/profile`)** | Warga, Admin | Ambil data profil user login | `GET /api/v1/me` |
-| **Profil (`/profile`)** | Warga, Admin | Ganti password | `PUT /api/v1/me/password` |
+| **Daftar (`/register`)** | Publik | Buat akun warga baru | `POST /api/v1/auth/register` |
+| **Masuk (`/login`)** | Publik | Login & simpan token ke cookie httpOnly | `POST /api/v1/auth/login` |
+| **Profil** | Warga, Admin | Ambil data user yang lagi login | `GET /api/v1/me` |
+| **Profil** | Warga, Admin | Ganti password | `PUT /api/v1/me/password` |
 | **Aduan Saya** | Warga | List aduan milik sendiri + filter/search/page | `GET /api/v1/complaints` |
-| **Buat Aduan** | Warga | Ambil pilihan kategori aktif | `GET /api/v1/categories` |
-| **Buat Aduan** | Warga | Submit pengaduan baru | `POST /api/v1/complaints` |
-| **Ubah Aduan** | Warga | Ambil data awal & edit aduan (`pending` only) | `GET /api/v1/complaints/{id}`<br>`PATCH /api/v1/complaints/{id}` |
-| **Detail Aduan** | Warga, Admin | Lihat detail + riwayat status | `GET /api/v1/complaints/{id}` |
+| **Buat Aduan** | Warga | Ambil pilihan kategori yang aktif | `GET /api/v1/categories` |
+| **Buat Aduan** | Warga | Kirim pengaduan baru | `POST /api/v1/complaints` |
+| **Ubah Aduan** | Warga | Ambil detail awal & edit aduan (selama `pending`) | `GET /api/v1/complaints/{id}`<br>`PATCH /api/v1/complaints/{id}` |
+| **Detail Aduan** | Warga, Admin | Lihat isi aduan + riwayat perubahan status | `GET /api/v1/complaints/{id}` |
 | **Detail Aduan** | Warga, Admin | Lihat & kirim balasan tanggapan | `GET /api/v1/complaints/{id}/responses`<br>`POST /api/v1/complaints/{id}/responses` |
-| **Detail / Semua Aduan** | Admin | Ubah status (`pending` → `in_progress` → `done`) | `PATCH /api/v1/complaints/{id}/status` |
-| **Semua Aduan** | Admin | List seluruh aduan warga + filter/search/page | `GET /api/v1/complaints` |
+| **Detail / Semua Aduan** | Admin | Update status (`pending` -> `in_progress` -> `done`) | `PATCH /api/v1/complaints/{id}/status` |
+| **Semua Aduan** | Admin | List semua aduan warga + filter/search/page | `GET /api/v1/complaints` |
 | **Kategori** | Admin | List semua kategori, tambah, edit/nonaktifkan | `GET /api/v1/categories`<br>`POST /api/v1/categories`<br>`PATCH /api/v1/categories/{id}` |
-| **Statistik** | Admin | Ringkasan per status, kategori, & 7 hari terakhir | `GET /api/v1/admin/stats` |
+| **Statistik** | Admin | Data rekap per status, kategori, & 7 hari terakhir | `GET /api/v1/admin/stats` |
 
 ---
 
-## 3. Status Code & Aturan Bisnis
+## 3. HTTP Status Code & Aturan Alur
 
-| Kode | Arti | Penggunaan |
-| :--- | :--- | :--- |
-| `200` | OK | Berhasil mengambil (`GET`) atau mengubah (`PUT`, `PATCH`) data. |
-| `201` | Created | Berhasil membuat data baru (`POST`). |
-| `400` | Bad Request | Input kosong/tidak valid, format JSON salah, query param invalid, atau kategori nonaktif. |
-| `401` | Unauthorized | Token tidak ada, tidak valid/kedaluwarsa, atau username/password salah saat login. |
-| `403` | Forbidden | Token valid, tetapi role tidak punya hak akses ke endpoint tersebut. |
-| `404` | Not Found | Endpoint/ID tidak ditemukan, atau **warga mengakses data milik warga lain**. |
-| `409` | Conflict | Duplikat (`username`/`category`), urutan transisi status salah, atau edit/balas aduan yang terkunci. |
-| `500` | Server Error | Kesalahan internal server (`{"error": "Terjadi kesalahan pada server"}`). |
+| Code | Kapan Dipakai |
+| :--- | :--- |
+| `200` | Sukses ambil data (`GET`) atau update data (`PUT`, `PATCH`). |
+| `201` | Sukses bikin data baru (`POST`). |
+| `400` | Input gak valid, field wajib kosong, JSON rusak, query param salah, atau kategori nonaktif. |
+| `401` | Belum login, token gak ada, token invalid/expired, atau username/password salah. |
+| `403` | Token valid, tapi role-nya gak punya akses (misal warga akses `/admin/stats` atau admin akses `PATCH /complaints/{id}`). |
+| `404` | Data gak ketemu, atau **warga coba akses/ubah/balas aduan milik warga lain**. |
+| `409` | Bentrok aturan: username/kategori udah ada, transisi status gak urut, atau edit/balas aduan yang udah terkunci. |
+| `500` | Error internal server (`{"error": "Terjadi kesalahan pada server"}`). |
 
-**Aturan Penting:**
-- **Urutan Status:** `pending` → `in_progress` → `done` (satu arah, tidak bisa loncat/mundur; `done` bersifat final).
-- **Privasi Data:** Jika `resident` mengakses ID pengaduan milik warga lain, server mengembalikan `404 Not Found` (bukan `403`) agar ID tidak bocor.
+**Catatan Penting:**
+- **Alur Status:** Cuma boleh maju satu arah: `pending` -> `in_progress` -> `done`. Gak bisa loncat (misal `pending` langsung `done`) atau mundur. Kalau udah `done`, status gak bisa diubah dan gak bisa dibalas lagi (`409`).
+- **Kepemilikan Data (`404` vs `403`):** Kalau warga akses atau ubah aduan punya warga lain, balikin `404` (bukan `403`) supaya ID aduan orang lain gak ketebak. Status `403` dipakai kalau role-nya memang dilarang akses endpoint tersebut.
+- **Kategori Nonaktif:** Warga gak bakal dapet kategori `is_active: false` di `GET /categories`, tapi aduan lama yang pakai kategori itu tetep nampilin nama kategorinya.
 
 ---
 
-## 4. Spesifikasi Endpoint
+## 4. Detail Endpoint
 
 ### A. Auth (`/auth`)
 
@@ -80,7 +91,7 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 - **Endpoint:** `POST /api/v1/auth/register`
 - **Akses:** Publik
 
-**Request Body:**
+Request:
 ```json
 {
   "name": "Budi Santoso",
@@ -89,9 +100,9 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
   "password": "password123"
 }
 ```
-*Validasi:* Semua field wajib diisi, `username` unik (min 3 karakter, tanpa spasi), `password` min 6 karakter.
+*Validasi: Semua field wajib diisi, `username` unik (minimal 3 karakter, tanpa spasi), `password` minimal 6 karakter.*
 
-**Response Sukses (`201 Created`):**
+Sukses (`201 Created`):
 ```json
 {
   "data": {
@@ -106,17 +117,20 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Nama, nomor rumah, username, dan password wajib diisi"}`
-- `409 Conflict`: `{"error": "Username sudah digunakan"}`
+Error:
+- `400` (field wajib kosong): `{"error": "Nama, nomor rumah, username, dan password wajib diisi"}`
+- `400` (username kurang dari 3 karakter): `{"error": "Username minimal 3 karakter"}`
+- `400` (username mengandung spasi): `{"error": "Username tidak boleh mengandung spasi"}`
+- `400` (password kurang dari 6 karakter): `{"error": "Password minimal 6 karakter"}`
+- `409` (username sudah terdaftar): `{"error": "Username sudah digunakan"}`
 
 ---
 
 #### 2. Login
 - **Endpoint:** `POST /api/v1/auth/login`
-- **Akses:** Publik (`resident` & `admin`)
+- **Akses:** Publik (bisa buat `resident` maupun `admin`)
 
-**Request Body:**
+Request:
 ```json
 {
   "username": "budi.santoso",
@@ -124,7 +138,7 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -142,19 +156,19 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Username dan password wajib diisi"}`
-- `401 Unauthorized`: `{"error": "Username atau password salah"}`
+Error:
+- `400`: `{"error": "Username dan password wajib diisi"}`
+- `401`: `{"error": "Username atau password salah"}`
 
 ---
 
 ### B. Profil (`/me`)
 
-#### 3. Ambil Profil Login
+#### 3. Ambil Profil User Login
 - **Endpoint:** `GET /api/v1/me`
 - **Akses:** Wajib login (`resident`, `admin`)
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -169,9 +183,9 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `404 Not Found`: `{"error": "Pengguna tidak ditemukan"}`
+Error:
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `404`: `{"error": "Pengguna tidak ditemukan"}`
 
 ---
 
@@ -179,16 +193,16 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 - **Endpoint:** `PUT /api/v1/me/password`
 - **Akses:** Wajib login (`resident`, `admin`)
 
-**Request Body:**
+Request:
 ```json
 {
   "old_password": "password123",
   "new_password": "passwordBaru456"
 }
 ```
-*Validasi:* `old_password` harus cocok, `new_password` minimal 6 karakter.
+*Validasi: `old_password` harus cocok dengan password sekarang, `new_password` minimal 6 karakter.*
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -197,19 +211,21 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Password lama salah atau password baru minimal 6 karakter"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+Error:
+- `400` (field kosong): `{"error": "Password lama dan password baru wajib diisi"}`
+- `400` (password lama tidak cocok): `{"error": "Password lama salah"}`
+- `400` (password baru kurang dari 6 karakter): `{"error": "Password baru minimal 6 karakter"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
 
 ---
 
 ### C. Kategori (`/categories`)
 
-#### 5. Daftar Kategori
+#### 5. List Kategori
 - **Endpoint:** `GET /api/v1/categories`
-- **Akses:** Wajib login (`resident` hanya menerima `is_active: true`; `admin` menerima semua).
+- **Akses:** Wajib login (`resident` cuma dapet yang `is_active: true`, `admin` dapet semua).
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": [
@@ -231,8 +247,8 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+Error:
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
 
 ---
 
@@ -240,14 +256,14 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 - **Endpoint:** `POST /api/v1/categories`
 - **Akses:** Admin
 
-**Request Body:**
+Request:
 ```json
 {
   "name": "Keamanan & Ronda"
 }
 ```
 
-**Response Sukses (`201 Created`):**
+Sukses (`201 Created`):
 ```json
 {
   "data": {
@@ -260,19 +276,19 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Nama kategori wajib diisi"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `403 Forbidden`: `{"error": "Hanya admin yang dapat mengelola kategori"}`
-- `409 Conflict`: `{"error": "Nama kategori sudah digunakan"}`
+Error:
+- `400`: `{"error": "Nama kategori wajib diisi"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `403`: `{"error": "Hanya admin yang dapat mengelola kategori"}`
+- `409`: `{"error": "Nama kategori sudah digunakan"}`
 
 ---
 
-#### 7. Ubah / Nonaktifkan Kategori
+#### 7. Edit / Nonaktifkan Kategori
 - **Endpoint:** `PATCH /api/v1/categories/{id}`
 - **Akses:** Admin
 
-**Request Body** *(kirim salah satu atau keduanya)*:
+Request (bisa kirim salah satu atau dua-duanya):
 ```json
 {
   "name": "Keamanan Lingkungan",
@@ -280,7 +296,7 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -293,28 +309,31 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "ID atau data pembaruan kategori tidak valid"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `403 Forbidden`: `{"error": "Hanya admin yang dapat mengelola kategori"}`
-- `404 Not Found`: `{"error": "Kategori tidak ditemukan"}`
-- `409 Conflict`: `{"error": "Nama kategori sudah digunakan"}`
+Error:
+- `400`: `{"error": "ID atau data pembaruan kategori tidak valid"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `403`: `{"error": "Hanya admin yang dapat mengelola kategori"}`
+- `404`: `{"error": "Kategori tidak ditemukan"}`
+- `409`: `{"error": "Nama kategori sudah digunakan"}`
 
 ---
 
 ### D. Pengaduan (`/complaints`)
 
-#### 8. Daftar Pengaduan
+#### 8. List Pengaduan
 - **Endpoint:** `GET /api/v1/complaints`
-- **Akses:** Wajib login (`resident` hanya melihat miliknya; `admin` melihat semua).
+- **Akses:** Wajib login (`resident` cuma lihat aduannya sendiri, `admin` lihat semua).
+- **Urutan Data:** Diurutkan dari aduan terbaru (`created_at DESC`).
 - **Query Params:**
   - `page` (int, default `1`, min `1`)
   - `per_page` (int, default `10`, min `1`, **max `50`**)
-  - `status` (string, opsional: `pending` | `in_progress` | `done`)
+  - `status` (opsional: `pending` | `in_progress` | `done`)
   - `category_id` (int, opsional)
-  - `q` (string, opsional — pencarian berdasarkan `title`)
+  - `q` (string, opsional — cari berdasarkan judul)
 
-**Response Sukses (`200 OK`):**
+Contoh: `GET /api/v1/complaints?page=1&per_page=10&status=pending&category_id=1&q=lampu`
+
+Sukses (`200 OK`):
 ```json
 {
   "data": [
@@ -346,9 +365,9 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Parameter query tidak valid (per_page maksimal 50)"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+Error:
+- `400`: `{"error": "Parameter query tidak valid (per_page maksimal 50)"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
 
 ---
 
@@ -356,7 +375,7 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 - **Endpoint:** `POST /api/v1/complaints`
 - **Akses:** Warga (`resident` saja)
 
-**Request Body:**
+Request:
 ```json
 {
   "category_id": 1,
@@ -364,9 +383,9 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
   "body": "Lampu PJU di depan rumah A-10 mati sejak 3 hari lalu."
 }
 ```
-*Validasi:* Semua field wajib diisi, `category_id` harus ada dan `is_active: true`.
+*Validasi: Semua field wajib diisi, `category_id` harus ada dan `is_active: true`.*
 
-**Response Sukses (`201 Created`):**
+Sukses (`201 Created`):
 ```json
 {
   "data": {
@@ -391,10 +410,10 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Input tidak valid atau kategori tidak aktif"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `403 Forbidden`: `{"error": "Hanya warga yang dapat membuat pengaduan"}`
+Error:
+- `400`: `{"error": "Input tidak valid atau kategori tidak aktif"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `403`: `{"error": "Hanya warga yang dapat membuat pengaduan"}`
 
 ---
 
@@ -402,7 +421,7 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 - **Endpoint:** `GET /api/v1/complaints/{id}`
 - **Akses:** Pemilik pengaduan (`resident`) atau `admin`.
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -453,18 +472,18 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "ID pengaduan tidak valid"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `404 Not Found`: `{"error": "Pengaduan tidak ditemukan"}` *(termasuk jika milik warga lain)*
+Error:
+- `400`: `{"error": "ID pengaduan tidak valid"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `404`: `{"error": "Pengaduan tidak ditemukan"}` *(termasuk kalau milik warga lain)*
 
 ---
 
-#### 11. Ubah Pengaduan
+#### 11. Edit Pengaduan
 - **Endpoint:** `PATCH /api/v1/complaints/{id}`
-- **Akses:** Pemilik pengaduan (`resident`), **hanya saat status `pending`**.
+- **Akses:** Pemilik pengaduan (`resident`), **cuma bisa pas status masih `pending`**.
 
-**Request Body** *(kirim salah satu atau semua)*:
+Request (bisa kirim salah satu atau semua):
 ```json
 {
   "category_id": 1,
@@ -473,7 +492,7 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -498,27 +517,27 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Data pembaruan tidak valid atau kategori tidak aktif"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `403 Forbidden`: `{"error": "Hanya warga pemilik pengaduan yang dapat mengubah aduan"}`
-- `404 Not Found`: `{"error": "Pengaduan tidak ditemukan"}`
-- `409 Conflict`: `{"error": "Pengaduan yang sudah diproses atau selesai tidak dapat diubah"}`
+Error:
+- `400`: `{"error": "Data pembaruan tidak valid atau kategori tidak aktif"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `403` (diakses oleh `admin`): `{"error": "Admin tidak dapat mengubah isi pengaduan warga"}`
+- `404` (ID tidak ditemukan atau milik warga lain): `{"error": "Pengaduan tidak ditemukan"}`
+- `409` (status aduan sudah `in_progress` atau `done`): `{"error": "Pengaduan yang sudah diproses atau selesai tidak dapat diubah"}`
 
 ---
 
 #### 12. Ubah Status Pengaduan
 - **Endpoint:** `PATCH /api/v1/complaints/{id}/status`
-- **Akses:** Admin (`pending` → `in_progress` → `done`).
+- **Akses:** Admin (`pending` -> `in_progress` -> `done`)
 
-**Request Body:**
+Request:
 ```json
 {
   "status": "in_progress"
 }
 ```
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -543,22 +562,23 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Nilai status tidak valid"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `403 Forbidden`: `{"error": "Hanya admin yang dapat mengubah status pengaduan"}`
-- `404 Not Found`: `{"error": "Pengaduan tidak ditemukan"}`
-- `409 Conflict`: `{"error": "Transisi status tidak sesuai urutan atau pengaduan sudah selesai"}`
+Error:
+- `400`: `{"error": "Nilai status tidak valid"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `403`: `{"error": "Hanya admin yang dapat mengubah status pengaduan"}`
+- `404`: `{"error": "Pengaduan tidak ditemukan"}`
+- `409`: `{"error": "Transisi status tidak sesuai urutan atau pengaduan sudah selesai"}`
 
 ---
 
 ### E. Percakapan Tanggapan (`/complaints/{id}/responses`)
 
-#### 13. Daftar Tanggapan
+#### 13. List Tanggapan
 - **Endpoint:** `GET /api/v1/complaints/{id}/responses`
 - **Akses:** Pemilik pengaduan (`resident`) atau `admin`.
+- **Urutan Data:** Diurutkan dari respons terlama ke terbaru (`created_at ASC`).
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": [
@@ -578,25 +598,25 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "ID pengaduan tidak valid"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `404 Not Found`: `{"error": "Pengaduan tidak ditemukan"}`
+Error:
+- `400`: `{"error": "ID pengaduan tidak valid"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `404`: `{"error": "Pengaduan tidak ditemukan"}` *(termasuk kalau milik warga lain)*
 
 ---
 
 #### 14. Kirim Tanggapan Baru
 - **Endpoint:** `POST /api/v1/complaints/{id}/responses`
-- **Akses:** Pemilik pengaduan (`resident`) atau `admin` (ditolak jika status `done`).
+- **Akses:** Pemilik pengaduan (`resident`) atau `admin` (ditolak kalau status aduan udah `done`).
 
-**Request Body:**
+Request:
 ```json
 {
   "message": "Terima kasih laporannya Pak Budi, besok pagi petugas cek ke lokasi."
 }
 ```
 
-**Response Sukses (`201 Created`):**
+Sukses (`201 Created`):
 ```json
 {
   "data": {
@@ -614,11 +634,11 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `400 Bad Request`: `{"error": "Isi tanggapan wajib diisi"}`
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `404 Not Found`: `{"error": "Pengaduan tidak ditemukan"}`
-- `409 Conflict`: `{"error": "Pengaduan yang sudah selesai tidak dapat diberi tanggapan"}`
+Error:
+- `400`: `{"error": "Isi tanggapan wajib diisi"}`
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `404`: `{"error": "Pengaduan tidak ditemukan"}` *(termasuk kalau milik warga lain)*
+- `409`: `{"error": "Pengaduan yang sudah selesai tidak dapat diberi tanggapan"}`
 
 ---
 
@@ -627,8 +647,9 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 #### 15. Statistik Pengaduan
 - **Endpoint:** `GET /api/v1/admin/stats`
 - **Akses:** Admin
+- **Zona Waktu:** Pengelompokan tanggal harian pada `last_7_days` menggunakan zona waktu **WIB (`Asia/Jakarta`, UTC+7)** agar aduan yang masuk pada dini hari/pagi (misal pukul `06:00 WIB`) tetap tercatat pada tanggal hari berjalan di Indonesia, bukan tanggal sebelumnya di UTC.
 
-**Response Sukses (`200 OK`):**
+Sukses (`200 OK`):
 ```json
 {
   "data": {
@@ -662,6 +683,6 @@ Panduan untuk Frontend (`PKL-LaporRT-Web`) dalam memetakan halaman/fitur ke endp
 }
 ```
 
-**Response Error:**
-- `401 Unauthorized`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
-- `403 Forbidden`: `{"error": "Hanya admin yang dapat melihat statistik"}`
+Error:
+- `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
+- `403`: `{"error": "Hanya admin yang dapat melihat statistik"}`

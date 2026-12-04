@@ -1,0 +1,21 @@
+meta {
+  name: Create Complaint Response
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/complaints/1/responses
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "message": "Terima kasih laporannya Pak Budi, besok pagi petugas akan cek ke lokasi."
+  }
+}

@@ -1,0 +1,23 @@
+meta {
+  name: Create Complaint
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/complaints
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{residentToken}}
+}
+
+body:json {
+  {
+    "category_id": 1,
+    "title": "Lampu jalan mati di depan Blok A",
+    "body": "Lampu PJU di depan rumah A-10 mati sejak 3 hari lalu."
+  }
+}

@@ -1,0 +1,22 @@
+meta {
+  name: Update Category
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{baseUrl}}/categories/1
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "name": "Keamanan Lingkungan",
+    "is_active": false
+  }
+}

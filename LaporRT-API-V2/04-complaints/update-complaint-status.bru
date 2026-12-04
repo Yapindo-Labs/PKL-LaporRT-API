@@ -1,0 +1,21 @@
+meta {
+  name: Update Complaint Status
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/complaints/1/status
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "status": "in_progress"
+  }
+}
