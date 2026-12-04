@@ -11,8 +11,14 @@ import (
 	"github.com/go-chi/cors"
 )
 
+const defaultJWTSecretPlaceholder = "ganti_dengan_secret_acak_yang_panjang"
+
 func main() {
 	cfg := config.Load()
+
+	if cfg.JWTSecret == "" || cfg.JWTSecret == defaultJWTSecretPlaceholder {
+		log.Fatal("JWT_SECRET wajib diisi di file .env dan tidak boleh menggunakan nilai contoh dari .env.example")
+	}
 
 	db, err := config.NewSQLite(cfg)
 	if err != nil {
@@ -31,6 +37,14 @@ func main() {
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
+
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		response.Error(w, http.StatusNotFound, "Endpoint tidak ditemukan")
+	})
+
+	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		response.Error(w, http.StatusMethodNotAllowed, "Metode HTTP tidak diizinkan")
+	})
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
