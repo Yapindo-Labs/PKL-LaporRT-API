@@ -41,7 +41,7 @@ func Load() *Config {
 	var origins []string
 	for _, origin := range strings.Split(originsRaw, ",") {
 		trimmed := strings.TrimSpace(origin)
-		if trimmed != "" {
+		if trimmed != "" && trimmed != "*" {
 			origins = append(origins, trimmed)
 		}
 	}

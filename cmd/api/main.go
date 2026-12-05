@@ -5,9 +5,9 @@ import (
 	"net/http"
 
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/config"
+	appMiddleware "github.com/Yapindo-Labs/PKL-LaporRT-API/internal/middleware"
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/pkg/response"
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 )
 
@@ -28,8 +28,8 @@ func main() {
 	log.Printf("Database SQLite berhasil terhubung (%s)\n", cfg.DBPath)
 
 	r := chi.NewRouter()
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
+	r.Use(appMiddleware.Logger)
+	r.Use(appMiddleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -48,10 +48,7 @@ func main() {
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
-			response.JSON(w, http.StatusOK, map[string]string{
-				"status":  "ok",
-				"message": "LaporRT API is running",
-			})
+			response.JSON(w, http.StatusOK, "ok")
 		})
 	})
 
