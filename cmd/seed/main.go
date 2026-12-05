@@ -10,6 +10,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+const defaultAdminPasswordPlaceholder = "ganti_dengan_password_admin_minimal_8_karakter"
+
 func main() {
 	reset := flag.Bool("reset", false, "Hapus file database lama lalu buat ulang dari awal")
 	flag.Parse()
@@ -18,6 +20,12 @@ func main() {
 
 	if cfg.AdminPassword == "" {
 		log.Fatal("ADMIN_PASSWORD wajib diisi di file .env sebelum menjalankan seed")
+	}
+	if cfg.AdminPassword == defaultAdminPasswordPlaceholder {
+		log.Fatal("ADMIN_PASSWORD tidak boleh menggunakan nilai contoh dari .env.example")
+	}
+	if len([]rune(cfg.AdminPassword)) < 8 {
+		log.Fatal("ADMIN_PASSWORD minimal harus 8 karakter")
 	}
 
 	if *reset {

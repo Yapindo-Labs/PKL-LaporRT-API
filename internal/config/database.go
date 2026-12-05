@@ -17,13 +17,17 @@ func NewSQLite(cfg *Config) (*sql.DB, error) {
 		}
 	}
 
-	db, err := sql.Open("sqlite", cfg.DBPath)
-	if err != nil {
-		return nil, err
+	dsn := cfg.DBPath
+	if !strings.Contains(dsn, "foreign_keys") {
+		if strings.Contains(dsn, "?") {
+			dsn += "&_pragma=foreign_keys(1)"
+		} else {
+			dsn += "?_pragma=foreign_keys(1)"
+		}
 	}
 
-	if _, err := db.Exec("PRAGMA foreign_keys = ON;"); err != nil {
-		_ = db.Close()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
 		return nil, err
 	}
 

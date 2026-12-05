@@ -1,7 +1,6 @@
 package config
 
 import (
-	"log"
 	"os"
 	"strings"
 
@@ -33,9 +32,6 @@ func Load() *Config {
 	}
 
 	jwtSecret := strings.TrimSpace(os.Getenv("JWT_SECRET"))
-	if jwtSecret == "" {
-		log.Fatal("JWT_SECRET wajib diisi di environment (.env)")
-	}
 
 	originsRaw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	if originsRaw == "" {

@@ -2,18 +2,28 @@
 
 Dokumen ini mengatur alur kerja Git, standar commit, dan proses review pada repository `PKL-LaporRT-API` dan `PKL-LaporRT-Web`.
 
-## 1. Alur Branch (Git Workflow)
+## 1. Alur Branch & Format Penamaan (Git Workflow)
 
 Branch utama `main` (production) dan `staging` dilindungi. Perubahan hanya boleh masuk melalui Pull Request (PR) dengan minimal 1 approval dari pasangan.
 
-- **Pengembangan Fitur Baru:**
+### Format Penamaan Branch
+
+Gunakan format **`<tipe>/<kode-tiket>-<ringkas>`** (huruf kecil dengan tanda hubung `-`), contoh:
+- `feat/ui-1-layout-dasar`
+- `feat/be-2-auth-login`
+- `fix/issue-6-config-dan-dokumentasi`
+- `docs/setup-5-api-contract`
+
+### Alur Pengerjaan
+
+- **Pengembangan Fitur / Perbaikan Tiket:**
   1. Pastikan branch `staging` lokal sudah paling baru (`git pull origin staging`).
-  2. Buat branch baru dari `staging` dengan format `feat/<nama-fitur>`.
-  3. Buka PR dari `feat/<nama-fitur>` menuju **`staging`**.
+  2. Buat branch baru dari `staging` dengan format `<tipe>/<kode-tiket>-<ringkas>` (misal `feat/ui-1-layout-dasar`).
+  3. Buka PR dari branch tersebut menuju **`staging`**.
 
 - **Perbaikan Bug di Production:**
-  1. Buat branch baru dari `main` dengan format `hotfix/<kegiatan>`.
-  2. Buka PR dari `hotfix/<kegiatan>` menuju **`main`**.
+  1. Buat branch baru dari `main` dengan format `hotfix/<kode-tiket>-<ringkas>`.
+  2. Buka PR dari branch tersebut menuju **`main`**.
   3. Setelah PR masuk ke `main`, segera buka PR dari **`main` ke `staging`** agar kedua branch tetap sinkron.
 
 - **Rilis ke Production:**

@@ -11,8 +11,10 @@ Backend REST API untuk aplikasi **LaporRT**.
 ## Struktur Folder
 ```text
 ├── cmd/
-│   └── api/
-│       └── main.go            # Entry point HTTP server & routing (/api/v1)
+│   ├── api/
+│   │   └── main.go            # Entry point HTTP server & routing (/api/v1)
+│   └── seed/
+│       └── main.go            # Eksekusi migrasi SQL & seeder akun admin
 ├── internal/
 │   ├── config/
 │   │   ├── config.go          # Loader environment (.env) & validasi konfigurasi
@@ -30,10 +32,22 @@ Backend REST API untuk aplikasi **LaporRT**.
 ├── .env.example               # Template variabel environment
 ├── go.mod
 └── go.sum
+```
 
-## Menyiapkan & Membuat Ulang Database Lokal
+## Menyiapkan & Menjalankan Project dari Nol
 
-1. Pastikan variabel `DB_PATH` dan kredensial admin (`ADMIN_NAME`, `ADMIN_USERNAME`, `ADMIN_HOUSE_NUMBER`, `ADMIN_PASSWORD`) sudah diisi di berkas `.env`.
-2. Jalankan perintah berikut untuk mengeksekusi migrasi SQL (5 tabel) sekaligus membuat akun admin:
+1. Salin berkas template environment `.env.example` menjadi `.env`:
+   ```bash
+   cp .env.example .env
+   ```
+2. Buka berkas `.env` dan sesuaikan nilainya (pastikan `JWT_SECRET` dan `ADMIN_PASSWORD` sudah diganti dari nilai contoh serta `ADMIN_PASSWORD` minimal 8 karakter).
+3. Jalankan perintah berikut untuk mengeksekusi migrasi SQL (5 tabel) sekaligus membuat akun admin:
    ```bash
    go run ./cmd/seed
+   ```
+   *(Gunakan `go run ./cmd/seed -reset` jika ingin menghapus database lama dan membuat ulang dari awal.)*
+4. Jalankan server API:
+   ```bash
+   go run ./cmd/api
+   ```
+5. Pastikan server berjalan normal dengan mengakses `GET http://localhost:8080/api/v1/health`.
