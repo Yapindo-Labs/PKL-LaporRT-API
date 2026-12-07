@@ -19,6 +19,9 @@ func main() {
 	if cfg.JWTSecret == "" || cfg.JWTSecret == defaultJWTSecretPlaceholder {
 		log.Fatal("JWT_SECRET wajib diisi di file .env dan tidak boleh menggunakan nilai contoh dari .env.example")
 	}
+	if len(cfg.CORSAllowedOrigins) == 0 {
+		log.Fatal("CORS_ALLOWED_ORIGINS wajib berisi origin frontend, bukan *")
+	}
 
 	db, err := config.NewSQLite(cfg)
 	if err != nil {
@@ -27,6 +30,16 @@ func main() {
 	defer db.Close()
 	log.Printf("Database SQLite berhasil terhubung (%s)\n", cfg.DBPath)
 
+	r := newRouter(cfg)
+
+	addr := ":" + cfg.AppPort
+	log.Printf("Server berjalan di http://localhost%s\n", addr)
+	if err := http.ListenAndServe(addr, r); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newRouter(cfg *config.Config) http.Handler {
 	r := chi.NewRouter()
 	r.Use(appMiddleware.Logger)
 	r.Use(appMiddleware.Recoverer)
@@ -52,9 +65,5 @@ func main() {
 		})
 	})
 
-	addr := ":" + cfg.AppPort
-	log.Printf("Server berjalan di http://localhost%s\n", addr)
-	if err := http.ListenAndServe(addr, r); err != nil {
-		log.Fatal(err)
-	}
+	return r
 }
