@@ -1,11 +1,15 @@
 package main
 
 import (
+	"database/sql"
 	"log"
 	"net/http"
 
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/config"
+	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/handler"
 	appMiddleware "github.com/Yapindo-Labs/PKL-LaporRT-API/internal/middleware"
+	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/repository"
+	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/service"
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/pkg/response"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
@@ -28,9 +32,13 @@ func main() {
 		log.Fatalf("Gagal konek ke database SQLite: %v", err)
 	}
 	defer db.Close()
+
+	if err := config.RunMigrations(db, "migrations"); err != nil {
+		log.Fatalf("Gagal menjalankan migrasi SQL: %v", err)
+	}
 	log.Printf("Database SQLite berhasil terhubung (%s)\n", cfg.DBPath)
 
-	r := newRouter(cfg)
+	r := newRouter(cfg, db)
 
 	addr := ":" + cfg.AppPort
 	log.Printf("Server berjalan di http://localhost%s\n", addr)
@@ -39,7 +47,7 @@ func main() {
 	}
 }
 
-func newRouter(cfg *config.Config) http.Handler {
+func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 	r := chi.NewRouter()
 	r.Use(appMiddleware.Logger)
 	r.Use(appMiddleware.Recoverer)
@@ -59,10 +67,30 @@ func newRouter(cfg *config.Config) http.Handler {
 		response.Error(w, http.StatusMethodNotAllowed, "Metode HTTP tidak diizinkan")
 	})
 
+	var authHandler *handler.AuthHandler
+	if db != nil {
+		userRepo := repository.NewUserRepository(db)
+		authService := service.NewAuthService(userRepo, cfg.JWTSecret)
+		authHandler = handler.NewAuthHandler(authService)
+	}
+
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 			response.JSON(w, http.StatusOK, "ok")
 		})
+
+		if authHandler != nil {
+			r.Post("/auth/register", authHandler.Register)
+			r.Post("/auth/login", authHandler.Login)
+
+			r.Group(func(r chi.Router) {
+				r.Use(appMiddleware.Authenticate(cfg.JWTSecret))
+				r.Use(appMiddleware.RequireRoles("", "resident", "admin"))
+
+				r.Get("/me", authHandler.Me)
+				r.Put("/me/password", authHandler.UpdatePassword)
+			})
+		}
 	})
 
 	return r
