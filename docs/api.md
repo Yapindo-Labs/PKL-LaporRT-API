@@ -100,7 +100,7 @@ Request:
   "password": "password123"
 }
 ```
-*Validasi: Semua field wajib diisi, `username` unik (minimal 3 karakter, tanpa spasi), `password` minimal 6 karakter.*
+*Validasi: Semua field wajib diisi, `username` unik (minimal 3 karakter, tanpa spasi), `password` minimal 6 karakter dan maksimal 72 byte.*
 
 Sukses (`201 Created`):
 ```json
@@ -122,6 +122,7 @@ Error:
 - `400` (username kurang dari 3 karakter): `{"error": "Username minimal 3 karakter"}`
 - `400` (username mengandung spasi): `{"error": "Username tidak boleh mengandung spasi"}`
 - `400` (password kurang dari 6 karakter): `{"error": "Password minimal 6 karakter"}`
+- `400` (password lebih dari 72 byte): `{"error": "Password maksimal 72 byte"}`
 - `409` (username sudah terdaftar): `{"error": "Username sudah digunakan"}`
 
 ---
@@ -200,7 +201,7 @@ Request:
   "new_password": "passwordBaru456"
 }
 ```
-*Validasi: `old_password` harus cocok dengan password sekarang, `new_password` minimal 6 karakter.*
+*Validasi: `old_password` harus cocok dengan password sekarang, `new_password` minimal 6 karakter dan maksimal 72 byte.*
 
 Sukses (`200 OK`):
 ```json
@@ -215,6 +216,7 @@ Error:
 - `400` (field kosong): `{"error": "Password lama dan password baru wajib diisi"}`
 - `400` (password lama tidak cocok): `{"error": "Password lama salah"}`
 - `400` (password baru kurang dari 6 karakter): `{"error": "Password baru minimal 6 karakter"}`
+- `400` (password baru lebih dari 72 byte): `{"error": "Password baru maksimal 72 byte"}`
 - `401`: `{"error": "Token tidak valid atau telah kedaluwarsa"}`
 
 ---

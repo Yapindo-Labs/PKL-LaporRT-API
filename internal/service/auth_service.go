@@ -58,6 +58,9 @@ func (s *AuthService) Register(req model.RegisterRequest) (*model.User, error) {
 	if len([]rune(password)) < 6 {
 		return nil, &AppError{Status: 400, Message: "Password minimal 6 karakter"}
 	}
+	if len(password) > 72 {
+		return nil, &AppError{Status: 400, Message: "Password maksimal 72 byte"}
+	}
 
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -133,6 +136,12 @@ func (s *AuthService) UpdatePassword(userID int64, req model.UpdatePasswordReque
 	if strings.TrimSpace(req.OldPassword) == "" || strings.TrimSpace(req.NewPassword) == "" {
 		return &AppError{Status: 400, Message: "Password lama dan password baru wajib diisi"}
 	}
+	if len([]rune(req.NewPassword)) < 6 {
+		return &AppError{Status: 400, Message: "Password baru minimal 6 karakter"}
+	}
+	if len(req.NewPassword) > 72 {
+		return &AppError{Status: 400, Message: "Password baru maksimal 72 byte"}
+	}
 
 	user, err := s.userRepo.GetByID(userID)
 	if err != nil {
@@ -144,10 +153,6 @@ func (s *AuthService) UpdatePassword(userID int64, req model.UpdatePasswordReque
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.OldPassword)); err != nil {
 		return &AppError{Status: 400, Message: "Password lama salah"}
-	}
-
-	if len([]rune(req.NewPassword)) < 6 {
-		return &AppError{Status: 400, Message: "Password baru minimal 6 karakter"}
 	}
 
 	hashed, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
