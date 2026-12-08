@@ -22,6 +22,91 @@ func NewComplaintRepository(db *sql.DB) *ComplaintRepository {
 	return &ComplaintRepository{db: db}
 }
 
+func (r *ComplaintRepository) List(filter model.ComplaintListFilter) ([]model.Complaint, int, error) {
+	conditions := []string{}
+	args := []any{}
+
+	if filter.UserID != nil {
+		conditions = append(conditions, `c.user_id = ?`)
+		args = append(args, *filter.UserID)
+	}
+	if filter.Status != "" {
+		conditions = append(conditions, `c.status = ?`)
+		args = append(args, filter.Status)
+	}
+	if filter.CategoryID != nil {
+		conditions = append(conditions, `c.category_id = ?`)
+		args = append(args, *filter.CategoryID)
+	}
+	if filter.Query != "" {
+		conditions = append(conditions, `LOWER(c.title) LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+escapeLike(strings.ToLower(filter.Query))+"%")
+	}
+
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = " WHERE " + strings.Join(conditions, " AND ")
+	}
+
+	countQuery := `
+		SELECT COUNT(1)
+		FROM complaints c
+		JOIN categories cat ON cat.id = c.category_id
+		JOIN users u ON u.id = c.user_id
+	` + whereClause
+
+	var total int
+	if err := r.db.QueryRow(countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	offset := (filter.Page - 1) * filter.PerPage
+	listQuery := `
+		SELECT
+			c.id, c.user_id, c.category_id, c.title, c.body, c.status,
+			cat.id, cat.name,
+			u.id, u.name, u.house_number,
+			c.created_at, c.updated_at
+		FROM complaints c
+		JOIN categories cat ON cat.id = c.category_id
+		JOIN users u ON u.id = c.user_id
+	` + whereClause + `
+		ORDER BY c.created_at DESC, c.id DESC
+		LIMIT ? OFFSET ?
+	`
+
+	listArgs := append(append([]any{}, args...), filter.PerPage, offset)
+	rows, err := r.db.Query(listQuery, listArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	complaints := []model.Complaint{}
+	for rows.Next() {
+		var c model.Complaint
+		var createdAt, updatedAt string
+
+		if err := rows.Scan(
+			&c.ID, &c.UserID, &c.CategoryID, &c.Title, &c.Body, &c.Status,
+			&c.Category.ID, &c.Category.Name,
+			&c.User.ID, &c.User.Name, &c.User.HouseNumber,
+			&createdAt, &updatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+
+		c.CreatedAt = normalizeISO8601Complaint(createdAt)
+		c.UpdatedAt = normalizeISO8601Complaint(updatedAt)
+		complaints = append(complaints, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	return complaints, total, nil
+}
+
 func (r *ComplaintRepository) Create(userID, categoryID int64, title, body string) (*model.Complaint, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
@@ -197,6 +282,15 @@ func (r *ComplaintRepository) Update(id int64, categoryID *int64, title, body *s
 	}
 
 	return r.GetByID(id)
+}
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(
+		`\`, `\\`,
+		`%`, `\%`,
+		`_`, `\_`,
+	)
+	return r.Replace(s)
 }
 
 func normalizeISO8601Complaint(raw string) string {

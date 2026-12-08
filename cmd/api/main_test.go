@@ -352,3 +352,195 @@ func TestCategoryEndpoints(t *testing.T) {
 		t.Fatalf("admin seharusnya melihat semua kategori termasuk yang nonaktif (admin=%d, resident=%d)", len(listAdmin.Data), len(listResident.Data))
 	}
 }
+
+func TestListComplaintsEndpoints(t *testing.T) {
+	migrationsDir := filepath.Join("..", "..", "migrations")
+	dbFile := filepath.Join(t.TempDir(), "test_list_complaints.db")
+	t.Setenv("DB_PATH", dbFile)
+	t.Setenv("JWT_SECRET", "test-secret-jwt-laporrt-2026")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+
+	cfg := config.Load()
+	db, err := config.NewSQLite(cfg)
+	if err != nil {
+		t.Fatalf("gagal membuka sqlite test: %v", err)
+	}
+	defer db.Close()
+
+	if err := config.RunMigrations(db, migrationsDir); err != nil {
+		t.Fatalf("gagal migrasi sqlite test: %v", err)
+	}
+
+	for _, name := range []string{"Infrastruktur & Jalan", "Kebersihan & Sampah"} {
+		if _, err := db.Exec(`
+			INSERT INTO categories (name, is_active, created_at, updated_at)
+			VALUES (?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		`, name); err != nil {
+			t.Fatalf("gagal seed kategori '%s': %v", name, err)
+		}
+	}
+
+	router := newRouter(cfg, db)
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var reqBody []byte
+		if body != nil {
+			reqBody, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(reqBody))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	registerAndLogin := func(name, house, username string, isAdmin bool) string {
+		doReq(http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+			"name":         name,
+			"house_number": house,
+			"username":     username,
+			"password":     "password123",
+		})
+		if isAdmin {
+			if _, err := db.Exec(`UPDATE users SET role = 'admin' WHERE username = ?`, username); err != nil {
+				t.Fatalf("gagal set role admin: %v", err)
+			}
+		}
+		res := doReq(http.MethodPost, "/api/v1/auth/login", "", map[string]string{
+			"username": username,
+			"password": "password123",
+		})
+		var auth struct {
+			Data struct {
+				Token string `json:"token"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &auth); err != nil || auth.Data.Token == "" {
+			t.Fatalf("gagal login %s: %s", username, res.Body.String())
+		}
+		return auth.Data.Token
+	}
+
+	wargaAToken := registerAndLogin("Warga A", "A-01", "warga.a", false)
+	wargaBToken := registerAndLogin("Warga B", "B-01", "warga.b", false)
+	adminToken := registerAndLogin("Pak RT", "A-00", "admin.rt", true)
+
+	// Buat 2 aduan oleh Warga A dan 1 aduan oleh Warga B
+	if rec := doReq(http.MethodPost, "/api/v1/complaints", wargaAToken, map[string]any{
+		"category_id": 1,
+		"title":       "Lampu jalan gang 1 mati",
+		"body":        "Mati sejak kemarin malam",
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("gagal buat aduan 1: %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	if rec := doReq(http.MethodPost, "/api/v1/complaints", wargaAToken, map[string]any{
+		"category_id": 2,
+		"title":       "Sampah menumpuk di blok A",
+		"body":        "Belum diangkut petugas",
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("gagal buat aduan 2: %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	if rec := doReq(http.MethodPost, "/api/v1/complaints", wargaBToken, map[string]any{
+		"category_id": 1,
+		"title":       "Lampu taman depan blok B redup",
+		"body":        "Perlu penggantian bohlam",
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("gagal buat aduan 3: %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// 1. Validasi batas per_page > 50, page < 1, status invalid, dan raw query rusak (?q=%) -> 400 Bad Request
+	invalidPaths := []string{
+		"/api/v1/complaints?per_page=51",
+		"/api/v1/complaints?per_page=0",
+		"/api/v1/complaints?page=0",
+		"/api/v1/complaints?status=invalid",
+		"/api/v1/complaints?category_id=0",
+		"/api/v1/complaints?q=%",
+	}
+	for _, path := range invalidPaths {
+		rec := doReq(http.MethodGet, path, adminToken, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 Bad Request for %s, got %d (%s)", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	type listResponse struct {
+		Data []struct {
+			ID         int64  `json:"id"`
+			Title      string `json:"title"`
+			Status     string `json:"status"`
+			CategoryID int64  `json:"category_id"`
+			User       struct {
+				Name string `json:"name"`
+			} `json:"user"`
+		} `json:"data"`
+		Meta struct {
+			Page    int `json:"page"`
+			PerPage int `json:"per_page"`
+			Total   int `json:"total"`
+		} `json:"meta"`
+	}
+
+	// 2. Isolasi Warga: Warga A hanya melihat 2 aduannya sendiri (terbaru di atas)
+	recWargaA := doReq(http.MethodGet, "/api/v1/complaints", wargaAToken, nil)
+	if recWargaA.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for Warga A list, got %d (%s)", recWargaA.Code, recWargaA.Body.String())
+	}
+	var respWargaA listResponse
+	if err := json.Unmarshal(recWargaA.Body.Bytes(), &respWargaA); err != nil {
+		t.Fatalf("gagal parse response Warga A: %v", err)
+	}
+	if respWargaA.Meta.Total != 2 || len(respWargaA.Data) != 2 {
+		t.Fatalf("expected 2 complaints for Warga A, got total=%d len=%d", respWargaA.Meta.Total, len(respWargaA.Data))
+	}
+	if respWargaA.Data[0].Title != "Sampah menumpuk di blok A" {
+		t.Fatalf("expected newest complaint first for Warga A, got %q", respWargaA.Data[0].Title)
+	}
+
+	// 3. Admin melihat semua aduan (total 3) dengan pagination per_page=2 dan urutan terbaru
+	recAdminP1 := doReq(http.MethodGet, "/api/v1/complaints?page=1&per_page=2", adminToken, nil)
+	if recAdminP1.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for Admin page 1, got %d (%s)", recAdminP1.Code, recAdminP1.Body.String())
+	}
+	var respAdminP1 listResponse
+	if err := json.Unmarshal(recAdminP1.Body.Bytes(), &respAdminP1); err != nil {
+		t.Fatalf("gagal parse response Admin page 1: %v", err)
+	}
+	if respAdminP1.Meta.Total != 3 || respAdminP1.Meta.Page != 1 || respAdminP1.Meta.PerPage != 2 || len(respAdminP1.Data) != 2 {
+		t.Fatalf("unexpected pagination meta/len on Admin page 1: meta=%+v len=%d", respAdminP1.Meta, len(respAdminP1.Data))
+	}
+	if respAdminP1.Data[0].Title != "Lampu taman depan blok B redup" {
+		t.Fatalf("expected newest complaint across all users at index 0, got %q", respAdminP1.Data[0].Title)
+	}
+
+	// 4. Kombinasi filter status + category_id + q menghasilkan data dan meta.total yang sesuai
+	recCombo := doReq(http.MethodGet, "/api/v1/complaints?page=1&per_page=10&status=pending&category_id=1&q=gang", adminToken, nil)
+	if recCombo.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for combined filter, got %d (%s)", recCombo.Code, recCombo.Body.String())
+	}
+	var respCombo listResponse
+	if err := json.Unmarshal(recCombo.Body.Bytes(), &respCombo); err != nil {
+		t.Fatalf("gagal parse response combined filter: %v", err)
+	}
+	if respCombo.Meta.Total != 1 || len(respCombo.Data) != 1 || respCombo.Data[0].Title != "Lampu jalan gang 1 mati" {
+		t.Fatalf("unexpected combined filter result: total=%d data=%+v", respCombo.Meta.Total, respCombo.Data)
+	}
+
+	// 5. Wildcard %25 di-escape sehingga tidak membocorkan seluruh data dan mengembalikan array kosong []
+	recWildcard := doReq(http.MethodGet, "/api/v1/complaints?q=%25", adminToken, nil)
+	if recWildcard.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for escaped wildcard query, got %d (%s)", recWildcard.Code, recWildcard.Body.String())
+	}
+	var respWildcard listResponse
+	if err := json.Unmarshal(recWildcard.Body.Bytes(), &respWildcard); err != nil {
+		t.Fatalf("gagal parse response wildcard: %v", err)
+	}
+	if respWildcard.Meta.Total != 0 || len(respWildcard.Data) != 0 || !strings.Contains(recWildcard.Body.String(), `"data":[]`) {
+		t.Fatalf("expected empty slice [] and total=0 for q=%%25, got %s", recWildcard.Body.String())
+	}
+}
