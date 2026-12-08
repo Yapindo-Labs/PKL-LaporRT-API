@@ -69,5 +69,24 @@ func main() {
 		log.Fatalf("Gagal menyimpan akun admin: %v", err)
 	}
 
-	log.Printf("Migrasi selesai dan akun admin '%s' siap digunakan pada %s", cfg.AdminUsername, cfg.DBPath)
+	initialCategories := []string{
+		"Infrastruktur & Jalan",
+		"Kebersihan & Sampah",
+		"Keamanan & Ronda",
+	}
+
+	for _, name := range initialCategories {
+		_, err := db.Exec(`
+			INSERT INTO categories (name, is_active, created_at, updated_at)
+			SELECT ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+			WHERE NOT EXISTS (
+				SELECT 1 FROM categories WHERE LOWER(name) = LOWER(?)
+			)
+		`, name, name)
+		if err != nil {
+			log.Fatalf("Gagal menyimpan kategori awal '%s': %v", name, err)
+		}
+	}
+
+	log.Printf("Migrasi selesai, akun admin '%s' dan kategori awal siap digunakan pada %s", cfg.AdminUsername, cfg.DBPath)
 }

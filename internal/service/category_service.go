@@ -47,13 +47,13 @@ func (s *CategoryService) CreateCategory(req model.CreateCategoryRequest) (*mode
 
 func (s *CategoryService) UpdateCategory(id int64, req model.UpdateCategoryRequest) (*model.Category, error) {
 	if id <= 0 {
-		return nil, &AppError{Status: 400, Message: "ID kategori tidak valid"}
+		return nil, &AppError{Status: 400, Message: "ID atau data pembaruan kategori tidak valid"}
 	}
 	if req.Name == nil && req.IsActive == nil {
-		return nil, &AppError{Status: 400, Message: "Minimal satu field (name atau is_active) harus diisi"}
+		return nil, &AppError{Status: 400, Message: "ID atau data pembaruan kategori tidak valid"}
 	}
 	if req.Name != nil && strings.TrimSpace(*req.Name) == "" {
-		return nil, &AppError{Status: 400, Message: "Nama kategori wajib diisi"}
+		return nil, &AppError{Status: 400, Message: "ID atau data pembaruan kategori tidak valid"}
 	}
 
 	category, err := s.categoryRepo.Update(id, req.Name, req.IsActive)

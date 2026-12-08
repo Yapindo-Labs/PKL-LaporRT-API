@@ -139,6 +139,7 @@ func TestAuthAndProfileFlow(t *testing.T) {
 }
 
 func TestCategoryEndpoints(t *testing.T) {
+	migrationsDir := filepath.Join("..", "..", "migrations")
 	dbFile := filepath.Join(t.TempDir(), "test_categories.db")
 	t.Setenv("DB_PATH", dbFile)
 	t.Setenv("JWT_SECRET", "test-secret-jwt-laporrt-2026")
@@ -151,8 +152,18 @@ func TestCategoryEndpoints(t *testing.T) {
 	}
 	defer db.Close()
 
-	if err := config.RunMigrations(db, filepath.Join("..", "..", "migrations")); err != nil {
+	if err := config.RunMigrations(db, migrationsDir); err != nil {
 		t.Fatalf("gagal migrasi sqlite test: %v", err)
+	}
+
+	// Seed kategori awal (mensimulasikan eksekusi cmd/seed)
+	for _, name := range []string{"Infrastruktur & Jalan", "Kebersihan & Sampah", "Keamanan & Ronda"} {
+		if _, err := db.Exec(`
+			INSERT INTO categories (name, is_active, created_at, updated_at)
+			VALUES (?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		`, name); err != nil {
+			t.Fatalf("gagal seed kategori '%s': %v", name, err)
+		}
 	}
 
 	router := newRouter(cfg, db)
@@ -217,7 +228,33 @@ func TestCategoryEndpoints(t *testing.T) {
 	}
 	adminToken := adminAuth.Data.Token
 
-	// 3. Warga memanggil POST & PATCH -> wajib 403 Forbidden
+	// 3. Rename kategori seed ID 3 lalu jalankan RunMigrations lagi -> jumlah kategori tidak boleh bertambah
+	recRenameSeed := doReq(http.MethodPatch, "/api/v1/categories/3", adminToken, map[string]string{
+		"name": "Keamanan Lingkungan",
+	})
+	if recRenameSeed.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK when renaming seed category, got %d (%s)", recRenameSeed.Code, recRenameSeed.Body.String())
+	}
+
+	if err := config.RunMigrations(db, migrationsDir); err != nil {
+		t.Fatalf("gagal menjalankan ulang RunMigrations: %v", err)
+	}
+
+	recAfterRestart := doReq(http.MethodGet, "/api/v1/categories", adminToken, nil)
+	var afterRestart struct {
+		Data []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recAfterRestart.Body.Bytes(), &afterRestart); err != nil {
+		t.Fatalf("gagal parse GET categories setelah RunMigrations ulang: %v", err)
+	}
+	if len(afterRestart.Data) != 3 {
+		t.Fatalf("expected 3 categories after RunMigrations re-run, got %d", len(afterRestart.Data))
+	}
+
+	// 4. Warga memanggil POST & PATCH -> wajib 403 Forbidden
 	recPostResident := doReq(http.MethodPost, "/api/v1/categories", residentToken, map[string]string{
 		"name": "Fasilitas Umum",
 	})
@@ -232,7 +269,7 @@ func TestCategoryEndpoints(t *testing.T) {
 		t.Fatalf("expected 403 Forbidden for resident PATCH, got %d (%s)", recPatchResident.Code, recPatchResident.Body.String())
 	}
 
-	// 4. Admin POST kategori baru -> 201 Created
+	// 5. Admin POST kategori baru -> 201 Created
 	recCreate := doReq(http.MethodPost, "/api/v1/categories", adminToken, map[string]string{
 		"name": "Fasilitas Umum",
 	})
@@ -249,7 +286,7 @@ func TestCategoryEndpoints(t *testing.T) {
 	}
 	createdIDStr := strconv.FormatInt(created.Data.ID, 10)
 
-	// 5. Duplikat nama beda huruf besar/kecil (case-insensitive) -> 409 Conflict
+	// 6. Duplikat nama beda huruf besar/kecil (case-insensitive) -> 409 Conflict
 	recDup := doReq(http.MethodPost, "/api/v1/categories", adminToken, map[string]string{
 		"name": "fasilitas umum",
 	})
@@ -257,13 +294,13 @@ func TestCategoryEndpoints(t *testing.T) {
 		t.Fatalf("expected 409 Conflict for case-insensitive duplicate name, got %d (%s)", recDup.Code, recDup.Body.String())
 	}
 
-	// 6. PATCH payload kosong {} -> 400 Bad Request
+	// 7. PATCH payload kosong {} -> 400 Bad Request
 	recEmptyPatch := doReq(http.MethodPatch, "/api/v1/categories/"+createdIDStr, adminToken, map[string]any{})
 	if recEmptyPatch.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 Bad Request for empty PATCH payload, got %d (%s)", recEmptyPatch.Code, recEmptyPatch.Body.String())
 	}
 
-	// 7. PATCH ID tidak ditemukan -> 404 Not Found
+	// 8. PATCH ID tidak ditemukan -> 404 Not Found
 	recNotFound := doReq(http.MethodPatch, "/api/v1/categories/99999", adminToken, map[string]string{
 		"name": "Kategori Tidak Ada",
 	})
@@ -271,7 +308,7 @@ func TestCategoryEndpoints(t *testing.T) {
 		t.Fatalf("expected 404 Not Found for unknown category ID, got %d (%s)", recNotFound.Code, recNotFound.Body.String())
 	}
 
-	// 8. Admin nonaktifkan kategori baru -> 200 OK
+	// 9. Admin nonaktifkan kategori baru -> 200 OK
 	recDeactivate := doReq(http.MethodPatch, "/api/v1/categories/"+createdIDStr, adminToken, map[string]any{
 		"is_active": false,
 	})
@@ -279,7 +316,7 @@ func TestCategoryEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 OK when deactivating category, got %d (%s)", recDeactivate.Code, recDeactivate.Body.String())
 	}
 
-	// 9. GET /categories: warga hanya lihat kategori aktif, admin lihat semua
+	// 10. GET /categories: warga hanya lihat kategori aktif, admin lihat semua
 	recGetResident := doReq(http.MethodGet, "/api/v1/categories", residentToken, nil)
 	if recGetResident.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for resident GET categories, got %d (%s)", recGetResident.Code, recGetResident.Body.String())

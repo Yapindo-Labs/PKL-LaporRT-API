@@ -53,13 +53,13 @@ func (h *CategoryHandler) Update(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		response.Error(w, http.StatusBadRequest, "ID kategori tidak valid")
+		response.Error(w, http.StatusBadRequest, "ID atau data pembaruan kategori tidak valid")
 		return
 	}
 
 	var req model.UpdateCategoryRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "Format request JSON tidak valid")
+		response.Error(w, http.StatusBadRequest, "ID atau data pembaruan kategori tidak valid")
 		return
 	}
 
