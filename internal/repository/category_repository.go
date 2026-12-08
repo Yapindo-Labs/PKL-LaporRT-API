@@ -51,6 +51,14 @@ func (r *CategoryRepository) GetAll(isAdmin bool) ([]model.Category, error) {
 }
 
 func (r *CategoryRepository) Create(name string) (*model.Category, error) {
+	var count int
+	if err := r.db.QueryRow(`SELECT COUNT(1) FROM categories WHERE LOWER(name) = LOWER(?)`, name).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, ErrCategoryNameExists
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := r.db.Exec(`
 		INSERT INTO categories (name, is_active, created_at, updated_at)
@@ -100,6 +108,13 @@ func (r *CategoryRepository) Update(id int64, name *string, isActive *bool) (*mo
 	newName := current.Name
 	if name != nil {
 		newName = strings.TrimSpace(*name)
+		var count int
+		if err := r.db.QueryRow(`SELECT COUNT(1) FROM categories WHERE LOWER(name) = LOWER(?) AND id != ?`, newName, id).Scan(&count); err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			return nil, ErrCategoryNameExists
+		}
 	}
 
 	newIsActive := current.IsActive

@@ -23,7 +23,7 @@ func (s *CategoryService) GetAllCategories(role string) ([]model.Category, error
 		return nil, err
 	}
 	if list == nil {
-		list = []model.Category{} // Memastikan tidak bernilai null sesuai aturan kontrak
+		list = []model.Category{}
 	}
 	return list, nil
 }
@@ -48,6 +48,9 @@ func (s *CategoryService) CreateCategory(req model.CreateCategoryRequest) (*mode
 func (s *CategoryService) UpdateCategory(id int64, req model.UpdateCategoryRequest) (*model.Category, error) {
 	if id <= 0 {
 		return nil, &AppError{Status: 400, Message: "ID kategori tidak valid"}
+	}
+	if req.Name == nil && req.IsActive == nil {
+		return nil, &AppError{Status: 400, Message: "Minimal satu field (name atau is_active) harus diisi"}
 	}
 	if req.Name != nil && strings.TrimSpace(*req.Name) == "" {
 		return nil, &AppError{Status: 400, Message: "Nama kategori wajib diisi"}
