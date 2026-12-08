@@ -68,10 +68,16 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 	})
 
 	var authHandler *handler.AuthHandler
+	var categoryHandler *handler.CategoryHandler
+
 	if db != nil {
 		userRepo := repository.NewUserRepository(db)
 		authService := service.NewAuthService(userRepo, cfg.JWTSecret)
 		authHandler = handler.NewAuthHandler(authService)
+
+		categoryRepo := repository.NewCategoryRepository(db)
+		categoryService := service.NewCategoryService(categoryRepo)
+		categoryHandler = handler.NewCategoryHandler(categoryService)
 	}
 
 	r.Route("/api/v1", func(r chi.Router) {
@@ -83,13 +89,29 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 			r.Post("/auth/register", authHandler.Register)
 			r.Post("/auth/login", authHandler.Login)
 
+			// Group untuk Warga & Admin (Auth required)
 			r.Group(func(r chi.Router) {
 				r.Use(appMiddleware.Authenticate(cfg.JWTSecret))
 				r.Use(appMiddleware.RequireRoles("", "resident", "admin"))
 
 				r.Get("/me", authHandler.Me)
 				r.Put("/me/password", authHandler.UpdatePassword)
+				
+				if categoryHandler != nil {
+					r.Get("/categories", categoryHandler.GetAll)
+				}
 			})
+
+			// Group khusus Admin untuk kelola kategori
+			if categoryHandler != nil {
+				r.Group(func(r chi.Router) {
+					r.Use(appMiddleware.Authenticate(cfg.JWTSecret))
+					r.Use(appMiddleware.RequireRoles("Hanya admin yang dapat mengelola kategori", "admin"))
+
+					r.Post("/categories", categoryHandler.Create)
+					r.Patch("/categories/{id}", categoryHandler.Update)
+				})
+			}
 		}
 	})
 
