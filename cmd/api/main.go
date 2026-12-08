@@ -69,6 +69,7 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 
 	var authHandler *handler.AuthHandler
 	var categoryHandler *handler.CategoryHandler
+	var complaintHandler *handler.ComplaintHandler
 
 	if db != nil {
 		userRepo := repository.NewUserRepository(db)
@@ -78,6 +79,10 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 		categoryRepo := repository.NewCategoryRepository(db)
 		categoryService := service.NewCategoryService(categoryRepo)
 		categoryHandler = handler.NewCategoryHandler(categoryService)
+
+		complaintRepo := repository.NewComplaintRepository(db)
+		complaintService := service.NewComplaintService(complaintRepo)
+		complaintHandler = handler.NewComplaintHandler(complaintService)
 	}
 
 	r.Route("/api/v1", func(r chi.Router) {
@@ -96,9 +101,12 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 
 				r.Get("/me", authHandler.Me)
 				r.Put("/me/password", authHandler.UpdatePassword)
-				
+
 				if categoryHandler != nil {
 					r.Get("/categories", categoryHandler.GetAll)
+				}
+				if complaintHandler != nil {
+					r.Get("/complaints/{id}", complaintHandler.GetByID)
 				}
 			})
 
@@ -110,6 +118,24 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 
 					r.Post("/categories", categoryHandler.Create)
 					r.Patch("/categories/{id}", categoryHandler.Update)
+				})
+			}
+
+			// Group khusus Warga untuk membuat pengaduan
+			if complaintHandler != nil {
+				r.Group(func(r chi.Router) {
+					r.Use(appMiddleware.Authenticate(cfg.JWTSecret))
+					r.Use(appMiddleware.RequireRoles("Hanya warga yang dapat membuat pengaduan", "resident"))
+
+					r.Post("/complaints", complaintHandler.Create)
+				})
+
+				// Group khusus Warga untuk mengubah pengaduan miliknya
+				r.Group(func(r chi.Router) {
+					r.Use(appMiddleware.Authenticate(cfg.JWTSecret))
+					r.Use(appMiddleware.RequireRoles("Admin tidak dapat mengubah isi pengaduan warga", "resident"))
+
+					r.Patch("/complaints/{id}", complaintHandler.Update)
 				})
 			}
 		}
