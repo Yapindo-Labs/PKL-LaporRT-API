@@ -138,6 +138,14 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 
 					r.Patch("/complaints/{id}", complaintHandler.Update)
 				})
+
+				// Group khusus Admin untuk mengubah status pengaduan
+				r.Group(func(r chi.Router) {
+					r.Use(appMiddleware.Authenticate(cfg.JWTSecret))
+					r.Use(appMiddleware.RequireRoles("Hanya admin yang dapat mengubah status pengaduan", "admin"))
+
+					r.Patch("/complaints/{id}/status", complaintHandler.UpdateStatus)
+				})
 			}
 		}
 	})
