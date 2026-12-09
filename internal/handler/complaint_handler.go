@@ -196,6 +196,62 @@ func (h *ComplaintHandler) UpdateStatus(w http.ResponseWriter, r *http.Request) 
 	response.JSON(w, http.StatusOK, updated)
 }
 
+func (h *ComplaintHandler) ListResponses(w http.ResponseWriter, r *http.Request) {
+	idStr := chi.URLParam(r, "id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		response.Error(w, http.StatusBadRequest, "ID pengaduan tidak valid")
+		return
+	}
+
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Token tidak valid atau telah kedaluwarsa")
+		return
+	}
+	role := middleware.GetUserRole(r.Context())
+
+	items, err := h.complaintService.ListComplaintResponses(id, userID, role)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+
+	response.JSON(w, http.StatusOK, items)
+}
+
+func (h *ComplaintHandler) CreateResponse(w http.ResponseWriter, r *http.Request) {
+	idStr := chi.URLParam(r, "id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		response.Error(w, http.StatusBadRequest, "ID pengaduan tidak valid")
+		return
+	}
+
+	var req model.CreateComplaintResponseRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		response.Error(w, http.StatusBadRequest, "Isi tanggapan wajib diisi")
+		return
+	}
+
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Token tidak valid atau telah kedaluwarsa")
+		return
+	}
+	role := middleware.GetUserRole(r.Context())
+
+	created, err := h.complaintService.CreateComplaintResponse(id, userID, role, req)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+
+	response.JSON(w, http.StatusCreated, created)
+}
+
 func (h *ComplaintHandler) writeError(w http.ResponseWriter, err error) {
 	var appErr *service.AppError
 	if errors.As(err, &appErr) {

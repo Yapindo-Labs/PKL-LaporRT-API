@@ -13,6 +13,7 @@ var (
 	ErrComplaintNotFound          = errors.New("pengaduan tidak ditemukan")
 	ErrCategoryInactiveOrNotFound = errors.New("kategori tidak ditemukan atau tidak aktif")
 	ErrInvalidStatusTransition    = errors.New("transisi status tidak sesuai urutan atau pengaduan sudah selesai")
+	ErrComplaintAlreadyDone       = errors.New("pengaduan yang sudah selesai tidak dapat diberi tanggapan")
 )
 
 type ComplaintRepository struct {
@@ -337,6 +338,106 @@ func (r *ComplaintRepository) UpdateStatus(id, adminID int64, nextStatus string,
 	}
 
 	return r.GetByID(id)
+}
+
+func (r *ComplaintRepository) ListResponses(complaintID int64) ([]model.ComplaintResponse, error) {
+	rows, err := r.db.Query(`
+		SELECT
+			r.id, r.complaint_id, r.user_id, r.message,
+			u.id, u.name, u.role,
+			r.created_at
+		FROM complaint_responses r
+		JOIN users u ON u.id = r.user_id
+		WHERE r.complaint_id = ?
+		ORDER BY r.created_at ASC, r.id ASC
+	`, complaintID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	responses := []model.ComplaintResponse{}
+	for rows.Next() {
+		var item model.ComplaintResponse
+		var createdAt string
+
+		if err := rows.Scan(
+			&item.ID, &item.ComplaintID, &item.UserID, &item.Message,
+			&item.User.ID, &item.User.Name, &item.User.Role,
+			&createdAt,
+		); err != nil {
+			return nil, err
+		}
+
+		item.CreatedAt = normalizeISO8601Complaint(createdAt)
+		responses = append(responses, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return responses, nil
+}
+
+func (r *ComplaintRepository) CreateResponse(complaintID, userID int64, message string) (*model.ComplaintResponse, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var currentStatus string
+	err = tx.QueryRow(`SELECT status FROM complaints WHERE id = ?`, complaintID).Scan(&currentStatus)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrComplaintNotFound
+		}
+		return nil, err
+	}
+
+	if currentStatus == "done" {
+		return nil, ErrComplaintAlreadyDone
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := tx.Exec(`
+		INSERT INTO complaint_responses (complaint_id, user_id, message, created_at)
+		VALUES (?, ?, ?, ?)
+	`, complaintID, userID, message, now)
+	if err != nil {
+		return nil, err
+	}
+
+	responseID, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+
+	var created model.ComplaintResponse
+	var createdAt string
+	err = tx.QueryRow(`
+		SELECT
+			r.id, r.complaint_id, r.user_id, r.message,
+			u.id, u.name, u.role,
+			r.created_at
+		FROM complaint_responses r
+		JOIN users u ON u.id = r.user_id
+		WHERE r.id = ?
+	`, responseID).Scan(
+		&created.ID, &created.ComplaintID, &created.UserID, &created.Message,
+		&created.User.ID, &created.User.Name, &created.User.Role,
+		&createdAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	created.CreatedAt = normalizeISO8601Complaint(createdAt)
+	return &created, nil
 }
 
 func escapeLike(s string) string {
