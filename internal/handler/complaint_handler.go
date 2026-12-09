@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/middleware"
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/model"
@@ -19,6 +21,73 @@ type ComplaintHandler struct {
 
 func NewComplaintHandler(complaintService *service.ComplaintService) *ComplaintHandler {
 	return &ComplaintHandler{complaintService: complaintService}
+}
+
+func (h *ComplaintHandler) List(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Token tidak valid atau telah kedaluwarsa")
+		return
+	}
+	role := middleware.GetUserRole(r.Context())
+
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "Parameter query tidak valid (per_page maksimal 50)")
+		return
+	}
+
+	page := 1
+	if rawPage := strings.TrimSpace(query.Get("page")); rawPage != "" {
+		parsedPage, err := strconv.Atoi(rawPage)
+		if err != nil || parsedPage < 1 {
+			response.Error(w, http.StatusBadRequest, "Parameter query tidak valid (per_page maksimal 50)")
+			return
+		}
+		page = parsedPage
+	}
+
+	perPage := 10
+	if rawPerPage := strings.TrimSpace(query.Get("per_page")); rawPerPage != "" {
+		parsedPerPage, err := strconv.Atoi(rawPerPage)
+		if err != nil || parsedPerPage < 1 || parsedPerPage > 50 {
+			response.Error(w, http.StatusBadRequest, "Parameter query tidak valid (per_page maksimal 50)")
+			return
+		}
+		perPage = parsedPerPage
+	}
+
+	status := strings.TrimSpace(query.Get("status"))
+	if status != "" && status != "pending" && status != "in_progress" && status != "done" {
+		response.Error(w, http.StatusBadRequest, "Parameter query tidak valid (per_page maksimal 50)")
+		return
+	}
+
+	var categoryID *int64
+	if rawCategoryID := strings.TrimSpace(query.Get("category_id")); rawCategoryID != "" {
+		parsedCategoryID, err := strconv.ParseInt(rawCategoryID, 10, 64)
+		if err != nil || parsedCategoryID <= 0 {
+			response.Error(w, http.StatusBadRequest, "Parameter query tidak valid (per_page maksimal 50)")
+			return
+		}
+		categoryID = &parsedCategoryID
+	}
+
+	q := strings.TrimSpace(query.Get("q"))
+
+	items, meta, err := h.complaintService.ListComplaints(userID, role, model.ComplaintListFilter{
+		Page:       page,
+		PerPage:    perPage,
+		Status:     status,
+		CategoryID: categoryID,
+		Query:      q,
+	})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+
+	response.JSONWithMeta(w, http.StatusOK, items, meta)
 }
 
 func (h *ComplaintHandler) Create(w http.ResponseWriter, r *http.Request) {

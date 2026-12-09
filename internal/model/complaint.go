@@ -55,3 +55,12 @@ type UpdateComplaintRequest struct {
 	Title      *string `json:"title,omitempty"`
 	Body       *string `json:"body,omitempty"`
 }
+
+type ComplaintListFilter struct {
+	Page       int
+	PerPage    int
+	UserID     *int64
+	Status     string
+	CategoryID *int64
+	Query      string
+}

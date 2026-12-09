@@ -6,6 +6,7 @@ import (
 
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/model"
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/repository"
+	"github.com/Yapindo-Labs/PKL-LaporRT-API/pkg/response"
 )
 
 type ComplaintService struct {
@@ -14,6 +15,49 @@ type ComplaintService struct {
 
 func NewComplaintService(complaintRepo *repository.ComplaintRepository) *ComplaintService {
 	return &ComplaintService{complaintRepo: complaintRepo}
+}
+
+func (s *ComplaintService) ListComplaints(requesterID int64, role string, filter model.ComplaintListFilter) ([]model.Complaint, response.Meta, error) {
+	if filter.Page == 0 {
+		filter.Page = 1
+	}
+	if filter.PerPage == 0 {
+		filter.PerPage = 10
+	}
+
+	if filter.Page < 1 || filter.PerPage < 1 || filter.PerPage > 50 {
+		return nil, response.Meta{}, &AppError{Status: 400, Message: "Parameter query tidak valid (per_page maksimal 50)"}
+	}
+
+	filter.Status = strings.TrimSpace(filter.Status)
+	if filter.Status != "" && filter.Status != "pending" && filter.Status != "in_progress" && filter.Status != "done" {
+		return nil, response.Meta{}, &AppError{Status: 400, Message: "Parameter query tidak valid (per_page maksimal 50)"}
+	}
+
+	if filter.CategoryID != nil && *filter.CategoryID <= 0 {
+		return nil, response.Meta{}, &AppError{Status: 400, Message: "Parameter query tidak valid (per_page maksimal 50)"}
+	}
+
+	filter.Query = strings.TrimSpace(filter.Query)
+
+	if role != "admin" {
+		uid := requesterID
+		filter.UserID = &uid
+	} else {
+		filter.UserID = nil
+	}
+
+	items, total, err := s.complaintRepo.List(filter)
+	if err != nil {
+		return nil, response.Meta{}, err
+	}
+
+	meta := response.Meta{
+		Page:    filter.Page,
+		PerPage: filter.PerPage,
+		Total:   total,
+	}
+	return items, meta, nil
 }
 
 func (s *ComplaintService) CreateComplaint(userID int64, req model.CreateComplaintRequest) (*model.Complaint, error) {
