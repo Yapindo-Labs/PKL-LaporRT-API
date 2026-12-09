@@ -64,3 +64,7 @@ type ComplaintListFilter struct {
 	CategoryID *int64
 	Query      string
 }
+
+type UpdateComplaintStatusRequest struct {
+	Status string `json:"status"`
+}

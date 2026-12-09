@@ -9,12 +9,34 @@ import (
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/pkg/response"
 )
 
+var (
+	ErrInvalidStatusValue      = errors.New("nilai status tidak valid")
+	ErrInvalidStatusTransition = errors.New("transisi status tidak sesuai urutan atau pengaduan sudah selesai")
+)
+
 type ComplaintService struct {
 	complaintRepo *repository.ComplaintRepository
 }
 
 func NewComplaintService(complaintRepo *repository.ComplaintRepository) *ComplaintService {
 	return &ComplaintService{complaintRepo: complaintRepo}
+}
+
+func ValidateStatusTransition(currentStatus, nextStatus string) error {
+	switch nextStatus {
+	case "pending", "in_progress", "done":
+	default:
+		return ErrInvalidStatusValue
+	}
+
+	if currentStatus == "pending" && nextStatus == "in_progress" {
+		return nil
+	}
+	if currentStatus == "in_progress" && nextStatus == "done" {
+		return nil
+	}
+
+	return ErrInvalidStatusTransition
 }
 
 func (s *ComplaintService) ListComplaints(requesterID int64, role string, filter model.ComplaintListFilter) ([]model.Complaint, response.Meta, error) {
@@ -140,6 +162,32 @@ func (s *ComplaintService) UpdateComplaint(id, requesterID int64, req model.Upda
 		}
 		if errors.Is(err, repository.ErrCategoryInactiveOrNotFound) {
 			return nil, &AppError{Status: 400, Message: "Data pembaruan tidak valid atau kategori tidak aktif"}
+		}
+		return nil, err
+	}
+
+	return updated, nil
+}
+
+func (s *ComplaintService) UpdateComplaintStatus(id, adminID int64, rawStatus string) (*model.Complaint, error) {
+	if id <= 0 {
+		return nil, &AppError{Status: 400, Message: "ID pengaduan tidak valid"}
+	}
+
+	nextStatus := strings.TrimSpace(rawStatus)
+	switch nextStatus {
+	case "pending", "in_progress", "done":
+	default:
+		return nil, &AppError{Status: 400, Message: "Nilai status tidak valid"}
+	}
+
+	updated, err := s.complaintRepo.UpdateStatus(id, adminID, nextStatus, ValidateStatusTransition)
+	if err != nil {
+		if errors.Is(err, repository.ErrComplaintNotFound) {
+			return nil, &AppError{Status: 404, Message: "Pengaduan tidak ditemukan"}
+		}
+		if errors.Is(err, repository.ErrInvalidStatusTransition) {
+			return nil, &AppError{Status: 409, Message: "Transisi status tidak sesuai urutan atau pengaduan sudah selesai"}
 		}
 		return nil, err
 	}

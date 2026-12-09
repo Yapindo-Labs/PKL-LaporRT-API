@@ -165,6 +165,37 @@ func (h *ComplaintHandler) Update(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, updated)
 }
 
+func (h *ComplaintHandler) UpdateStatus(w http.ResponseWriter, r *http.Request) {
+	idStr := chi.URLParam(r, "id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		response.Error(w, http.StatusBadRequest, "ID pengaduan tidak valid")
+		return
+	}
+
+	var req model.UpdateComplaintStatusRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		response.Error(w, http.StatusBadRequest, "Nilai status tidak valid")
+		return
+	}
+
+	adminID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Token tidak valid atau telah kedaluwarsa")
+		return
+	}
+
+	updated, err := h.complaintService.UpdateComplaintStatus(id, adminID, req.Status)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+
+	response.JSON(w, http.StatusOK, updated)
+}
+
 func (h *ComplaintHandler) writeError(w http.ResponseWriter, err error) {
 	var appErr *service.AppError
 	if errors.As(err, &appErr) {

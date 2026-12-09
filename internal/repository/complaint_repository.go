@@ -12,6 +12,7 @@ import (
 var (
 	ErrComplaintNotFound          = errors.New("pengaduan tidak ditemukan")
 	ErrCategoryInactiveOrNotFound = errors.New("kategori tidak ditemukan atau tidak aktif")
+	ErrInvalidStatusTransition    = errors.New("transisi status tidak sesuai urutan atau pengaduan sudah selesai")
 )
 
 type ComplaintRepository struct {
@@ -278,6 +279,60 @@ func (r *ComplaintRepository) Update(id int64, categoryID *int64, title, body *s
 		WHERE id = ?
 	`, newCategoryID, newTitle, newBody, now, id)
 	if err != nil {
+		return nil, err
+	}
+
+	return r.GetByID(id)
+}
+
+func (r *ComplaintRepository) UpdateStatus(id, adminID int64, nextStatus string, validateFn func(current, next string) error) (*model.Complaint, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var currentStatus string
+	err = tx.QueryRow(`SELECT status FROM complaints WHERE id = ?`, id).Scan(&currentStatus)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrComplaintNotFound
+		}
+		return nil, err
+	}
+
+	if err := validateFn(currentStatus, nextStatus); err != nil {
+		return nil, ErrInvalidStatusTransition
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	res, err := tx.Exec(`
+		UPDATE complaints
+		SET status = ?, updated_at = ?
+		WHERE id = ?
+	`, nextStatus, now, id)
+	if err != nil {
+		return nil, err
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if rowsAffected == 0 {
+		return nil, ErrComplaintNotFound
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO complaint_status_histories (complaint_id, from_status, to_status, changed_by, created_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, id, currentStatus, nextStatus, adminID, now)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
