@@ -17,6 +17,12 @@ type StatusChangedBy struct {
 	Role string `json:"role"`
 }
 
+type ResponseUser struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
 type Complaint struct {
 	ID         int64             `json:"id"`
 	UserID     int64             `json:"user_id"`
@@ -44,6 +50,15 @@ type ComplaintDetail struct {
 	StatusHistories []ComplaintStatusHistory `json:"status_histories"`
 }
 
+type ComplaintResponse struct {
+	ID          int64        `json:"id"`
+	ComplaintID int64        `json:"complaint_id"`
+	UserID      int64        `json:"user_id"`
+	Message     string       `json:"message"`
+	User        ResponseUser `json:"user"`
+	CreatedAt   string       `json:"created_at"`
+}
+
 type CreateComplaintRequest struct {
 	CategoryID int64  `json:"category_id"`
 	Title      string `json:"title"`
@@ -67,4 +82,8 @@ type ComplaintListFilter struct {
 
 type UpdateComplaintStatusRequest struct {
 	Status string `json:"status"`
+}
+
+type CreateComplaintResponseRequest struct {
+	Message string `json:"message"`
 }

@@ -194,3 +194,63 @@ func (s *ComplaintService) UpdateComplaintStatus(id, adminID int64, rawStatus st
 
 	return updated, nil
 }
+
+func (s *ComplaintService) ListComplaintResponses(complaintID, requesterID int64, role string) ([]model.ComplaintResponse, error) {
+	if complaintID <= 0 {
+		return nil, &AppError{Status: 400, Message: "ID pengaduan tidak valid"}
+	}
+
+	complaint, err := s.complaintRepo.GetByID(complaintID)
+	if err != nil {
+		if errors.Is(err, repository.ErrComplaintNotFound) {
+			return nil, &AppError{Status: 404, Message: "Pengaduan tidak ditemukan"}
+		}
+		return nil, err
+	}
+
+	if role != "admin" && complaint.UserID != requesterID {
+		return nil, &AppError{Status: 404, Message: "Pengaduan tidak ditemukan"}
+	}
+
+	return s.complaintRepo.ListResponses(complaintID)
+}
+
+func (s *ComplaintService) CreateComplaintResponse(complaintID, requesterID int64, role string, req model.CreateComplaintResponseRequest) (*model.ComplaintResponse, error) {
+	if complaintID <= 0 {
+		return nil, &AppError{Status: 400, Message: "ID pengaduan tidak valid"}
+	}
+
+	message := strings.TrimSpace(req.Message)
+	if message == "" {
+		return nil, &AppError{Status: 400, Message: "Isi tanggapan wajib diisi"}
+	}
+
+	complaint, err := s.complaintRepo.GetByID(complaintID)
+	if err != nil {
+		if errors.Is(err, repository.ErrComplaintNotFound) {
+			return nil, &AppError{Status: 404, Message: "Pengaduan tidak ditemukan"}
+		}
+		return nil, err
+	}
+
+	if role != "admin" && complaint.UserID != requesterID {
+		return nil, &AppError{Status: 404, Message: "Pengaduan tidak ditemukan"}
+	}
+
+	if complaint.Status == "done" {
+		return nil, &AppError{Status: 409, Message: "Pengaduan yang sudah selesai tidak dapat diberi tanggapan"}
+	}
+
+	created, err := s.complaintRepo.CreateResponse(complaintID, requesterID, message)
+	if err != nil {
+		if errors.Is(err, repository.ErrComplaintNotFound) {
+			return nil, &AppError{Status: 404, Message: "Pengaduan tidak ditemukan"}
+		}
+		if errors.Is(err, repository.ErrComplaintAlreadyDone) {
+			return nil, &AppError{Status: 409, Message: "Pengaduan yang sudah selesai tidak dapat diberi tanggapan"}
+		}
+		return nil, err
+	}
+
+	return created, nil
+}

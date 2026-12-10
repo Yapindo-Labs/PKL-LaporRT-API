@@ -108,6 +108,8 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 				if complaintHandler != nil {
 					r.Get("/complaints", complaintHandler.List)
 					r.Get("/complaints/{id}", complaintHandler.GetByID)
+					r.Get("/complaints/{id}/responses", complaintHandler.ListResponses)
+					r.Post("/complaints/{id}/responses", complaintHandler.CreateResponse)
 				}
 			})
 
