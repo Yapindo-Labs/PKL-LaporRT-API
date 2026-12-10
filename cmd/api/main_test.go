@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Yapindo-Labs/PKL-LaporRT-API/internal/config"
 )
@@ -747,5 +748,234 @@ func TestComplaintResponsesEndpoints(t *testing.T) {
 		"message": "Balasan admin setelah done",
 	}); rec.Code != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict for admin POST when status is done, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminStatsEndpoint(t *testing.T) {
+	migrationsDir := filepath.Join("..", "..", "migrations")
+	dbFile := filepath.Join(t.TempDir(), "test_admin_stats.db")
+	t.Setenv("DB_PATH", dbFile)
+	t.Setenv("JWT_SECRET", "test-secret-jwt-laporrt-2026")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+
+	cfg := config.Load()
+	db, err := config.NewSQLite(cfg)
+	if err != nil {
+		t.Fatalf("gagal membuka sqlite test: %v", err)
+	}
+	defer db.Close()
+
+	if err := config.RunMigrations(db, migrationsDir); err != nil {
+		t.Fatalf("gagal migrasi sqlite test: %v", err)
+	}
+
+	for _, name := range []string{"Infrastruktur & Jalan", "Kebersihan & Sampah", "Keamanan & Ronda"} {
+		if _, err := db.Exec(`
+			INSERT INTO categories (name, is_active, created_at, updated_at)
+			VALUES (?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		`, name); err != nil {
+			t.Fatalf("gagal seed kategori '%s': %v", name, err)
+		}
+	}
+
+	router := newRouter(cfg, db)
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var reqBody []byte
+		if body != nil {
+			reqBody, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(reqBody))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	registerAndLogin := func(name, house, username string, isAdmin bool) string {
+		doReq(http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+			"name":         name,
+			"house_number": house,
+			"username":     username,
+			"password":     "password123",
+		})
+		if isAdmin {
+			if _, err := db.Exec(`UPDATE users SET role = 'admin' WHERE username = ?`, username); err != nil {
+				t.Fatalf("gagal set role admin: %v", err)
+			}
+		}
+		res := doReq(http.MethodPost, "/api/v1/auth/login", "", map[string]string{
+			"username": username,
+			"password": "password123",
+		})
+		var auth struct {
+			Data struct {
+				Token string `json:"token"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &auth); err != nil || auth.Data.Token == "" {
+			t.Fatalf("gagal login %s: %s", username, res.Body.String())
+		}
+		return auth.Data.Token
+	}
+
+	wargaToken := registerAndLogin("Budi Santoso", "A-12", "budi.stats", false)
+	adminToken := registerAndLogin("Pak RT", "A-00", "admin.stats", true)
+
+	// 1. Tanpa token -> 401 Unauthorized
+	if rec := doReq(http.MethodGet, "/api/v1/admin/stats", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 Unauthorized without token, got %d", rec.Code)
+	}
+
+	// 2. Warga biasa mengakses /admin/stats -> 403 Forbidden
+	recWarga := doReq(http.MethodGet, "/api/v1/admin/stats", wargaToken, nil)
+	if recWarga.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for resident, got %d (%s)", recWarga.Code, recWarga.Body.String())
+	}
+
+	type statsResponse struct {
+		Data struct {
+			ByStatus struct {
+				Pending    int `json:"pending"`
+				InProgress int `json:"in_progress"`
+				Done       int `json:"done"`
+			} `json:"by_status"`
+			ByCategory []struct {
+				CategoryID   int64  `json:"category_id"`
+				CategoryName string `json:"category_name"`
+				Total        int    `json:"total"`
+			} `json:"by_category"`
+			Last7Days []struct {
+				Date  string `json:"date"`
+				Total int    `json:"total"`
+			} `json:"last_7_days"`
+		} `json:"data"`
+	}
+
+	// 3. Saat database belum memiliki aduan -> semua 0 dan last_7_days berisi 7 tanggal berurutan
+	recEmpty := doReq(http.MethodGet, "/api/v1/admin/stats", adminToken, nil)
+	if recEmpty.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on empty stats, got %d (%s)", recEmpty.Code, recEmpty.Body.String())
+	}
+	var emptyStats statsResponse
+	if err := json.Unmarshal(recEmpty.Body.Bytes(), &emptyStats); err != nil {
+		t.Fatalf("gagal parse empty stats: %v", err)
+	}
+	if emptyStats.Data.ByStatus.Pending != 0 || emptyStats.Data.ByStatus.InProgress != 0 || emptyStats.Data.ByStatus.Done != 0 {
+		t.Fatalf("expected all zero by_status on empty DB, got %+v", emptyStats.Data.ByStatus)
+	}
+	if len(emptyStats.Data.ByCategory) != 3 {
+		t.Fatalf("expected 3 categories on empty DB, got %d", len(emptyStats.Data.ByCategory))
+	}
+	if len(emptyStats.Data.Last7Days) != 7 {
+		t.Fatalf("expected 7 days in last_7_days, got %d", len(emptyStats.Data.Last7Days))
+	}
+
+	// 4. Masukkan data aduan dengan berbagai status, kategori, dan waktu WIB:
+	// - Total: 4 aduan (2 pending, 1 in_progress, 1 done)
+	// - Kategori: ID 1 = 3 aduan, ID 2 = 1 aduan, ID 3 = 0 aduan
+	// - Waktu:
+	//   a) Hari ini pukul 01:00 WIB (= kemarin 18:00 UTC) -> harus masuk tanggal HARI INI WIB
+	//   b) Hari ini pukul 06:00 WIB (= kemarin 23:00 UTC) -> harus masuk tanggal HARI INI WIB
+	//   c) 2 hari lalu pukul 14:00 WIB -> harus masuk tanggal 2 HARI LALU WIB
+	//   d) 8 hari lalu pukul 12:00 WIB -> masuk by_status & by_category, TIDAK masuk last_7_days
+	wibLoc := time.FixedZone("WIB", 7*60*60)
+	nowWIB := time.Now().In(wibLoc)
+	todayWIB := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, wibLoc)
+
+	seedComplaints := []struct {
+		categoryID int64
+		status     string
+		createdUTC string
+	}{
+		{
+			categoryID: 1,
+			status:     "pending",
+			createdUTC: todayWIB.Add(1 * time.Hour).UTC().Format(time.RFC3339),
+		},
+		{
+			categoryID: 1,
+			status:     "in_progress",
+			createdUTC: todayWIB.Add(6 * time.Hour).UTC().Format(time.RFC3339),
+		},
+		{
+			categoryID: 2,
+			status:     "done",
+			createdUTC: todayWIB.AddDate(0, 0, -2).Add(14 * time.Hour).UTC().Format(time.RFC3339),
+		},
+		{
+			categoryID: 1,
+			status:     "pending",
+			createdUTC: todayWIB.AddDate(0, 0, -8).Add(12 * time.Hour).UTC().Format(time.RFC3339),
+		},
+	}
+
+	for i, sc := range seedComplaints {
+		if _, err := db.Exec(`
+			INSERT INTO complaints (user_id, category_id, title, body, status, created_at, updated_at)
+			VALUES (1, ?, ?, 'Isi aduan uji statistik', ?, ?, ?)
+		`, sc.categoryID, "Aduan Stats "+strconv.Itoa(i+1), sc.status, sc.createdUTC, sc.createdUTC); err != nil {
+			t.Fatalf("gagal insert complaint stats ke-%d: %v", i+1, err)
+		}
+	}
+
+	recStats := doReq(http.MethodGet, "/api/v1/admin/stats", adminToken, nil)
+	if recStats.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on GET /admin/stats, got %d (%s)", recStats.Code, recStats.Body.String())
+	}
+	var got statsResponse
+	if err := json.Unmarshal(recStats.Body.Bytes(), &got); err != nil {
+		t.Fatalf("gagal parse stats response: %v", err)
+	}
+
+	// Verifikasi by_status
+	if got.Data.ByStatus.Pending != 2 || got.Data.ByStatus.InProgress != 1 || got.Data.ByStatus.Done != 1 {
+		t.Fatalf("by_status tidak sesuai: got %+v, want pending=2 in_progress=1 done=1", got.Data.ByStatus)
+	}
+
+	// Verifikasi by_category (terurut total DESC, category_id ASC)
+	if len(got.Data.ByCategory) != 3 {
+		t.Fatalf("expected 3 categories in by_category, got %d", len(got.Data.ByCategory))
+	}
+	if got.Data.ByCategory[0].CategoryID != 1 || got.Data.ByCategory[0].Total != 3 {
+		t.Fatalf("kategori urutan 1 tidak sesuai: %+v", got.Data.ByCategory[0])
+	}
+	if got.Data.ByCategory[1].CategoryID != 2 || got.Data.ByCategory[1].Total != 1 {
+		t.Fatalf("kategori urutan 2 tidak sesuai: %+v", got.Data.ByCategory[1])
+	}
+	if got.Data.ByCategory[2].CategoryID != 3 || got.Data.ByCategory[2].Total != 0 {
+		t.Fatalf("kategori urutan 3 tidak sesuai: %+v", got.Data.ByCategory[2])
+	}
+
+	// Verifikasi last_7_days (7 hari berurutan, hari ini = 2, 2 hari lalu = 1, lainnya = 0)
+	if len(got.Data.Last7Days) != 7 {
+		t.Fatalf("expected 7 entries in last_7_days, got %d", len(got.Data.Last7Days))
+	}
+	expectedTodayStr := todayWIB.Format("2006-01-02")
+	expectedTwoDaysAgoStr := todayWIB.AddDate(0, 0, -2).Format("2006-01-02")
+
+	for i := 0; i < 7; i++ {
+		expectedDate := todayWIB.AddDate(0, 0, -(6 - i)).Format("2006-01-02")
+		entry := got.Data.Last7Days[i]
+		if entry.Date != expectedDate {
+			t.Fatalf("index %d: expected date %s, got %s", i, expectedDate, entry.Date)
+		}
+		switch expectedDate {
+		case expectedTodayStr:
+			if entry.Total != 2 {
+				t.Fatalf("expected today (%s) total=2 (termasuk jam 01:00 & 06:00 WIB), got %d", expectedDate, entry.Total)
+			}
+		case expectedTwoDaysAgoStr:
+			if entry.Total != 1 {
+				t.Fatalf("expected 2 days ago (%s) total=1, got %d", expectedDate, entry.Total)
+			}
+		default:
+			if entry.Total != 0 {
+				t.Fatalf("expected date %s total=0, got %d", expectedDate, entry.Total)
+			}
+		}
 	}
 }
