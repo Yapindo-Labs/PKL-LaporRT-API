@@ -70,6 +70,7 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 	var authHandler *handler.AuthHandler
 	var categoryHandler *handler.CategoryHandler
 	var complaintHandler *handler.ComplaintHandler
+	var statsHandler *handler.StatsHandler
 
 	if db != nil {
 		userRepo := repository.NewUserRepository(db)
@@ -83,6 +84,10 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 		complaintRepo := repository.NewComplaintRepository(db)
 		complaintService := service.NewComplaintService(complaintRepo)
 		complaintHandler = handler.NewComplaintHandler(complaintService)
+
+		statsRepo := repository.NewStatsRepository(db)
+		statsService := service.NewStatsService(statsRepo)
+		statsHandler = handler.NewStatsHandler(statsService)
 	}
 
 	r.Route("/api/v1", func(r chi.Router) {
@@ -121,6 +126,16 @@ func newRouter(cfg *config.Config, db *sql.DB) http.Handler {
 
 					r.Post("/categories", categoryHandler.Create)
 					r.Patch("/categories/{id}", categoryHandler.Update)
+				})
+			}
+
+			// Group khusus Admin untuk statistik pengaduan
+			if statsHandler != nil {
+				r.Group(func(r chi.Router) {
+					r.Use(appMiddleware.Authenticate(cfg.JWTSecret))
+					r.Use(appMiddleware.RequireRoles("Hanya admin yang dapat melihat statistik", "admin"))
+
+					r.Get("/admin/stats", statsHandler.GetStats)
 				})
 			}
 
