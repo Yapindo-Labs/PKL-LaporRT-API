@@ -874,14 +874,7 @@ func TestAdminStatsEndpoint(t *testing.T) {
 		t.Fatalf("expected 7 days in last_7_days, got %d", len(emptyStats.Data.Last7Days))
 	}
 
-	// 4. Masukkan data aduan dengan berbagai status, kategori, dan waktu WIB:
-	// - Total: 4 aduan (2 pending, 1 in_progress, 1 done)
-	// - Kategori: ID 1 = 3 aduan, ID 2 = 1 aduan, ID 3 = 0 aduan
-	// - Waktu:
-	//   a) Hari ini pukul 01:00 WIB (= kemarin 18:00 UTC) -> harus masuk tanggal HARI INI WIB
-	//   b) Hari ini pukul 06:00 WIB (= kemarin 23:00 UTC) -> harus masuk tanggal HARI INI WIB
-	//   c) 2 hari lalu pukul 14:00 WIB -> harus masuk tanggal 2 HARI LALU WIB
-	//   d) 8 hari lalu pukul 12:00 WIB -> masuk by_status & by_category, TIDAK masuk last_7_days
+	// 4. Masukkan data aduan dengan berbagai status, kategori, dan waktu WIB
 	wibLoc := time.FixedZone("WIB", 7*60*60)
 	nowWIB := time.Now().In(wibLoc)
 	todayWIB := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, wibLoc)
@@ -931,12 +924,10 @@ func TestAdminStatsEndpoint(t *testing.T) {
 		t.Fatalf("gagal parse stats response: %v", err)
 	}
 
-	// Verifikasi by_status
 	if got.Data.ByStatus.Pending != 2 || got.Data.ByStatus.InProgress != 1 || got.Data.ByStatus.Done != 1 {
 		t.Fatalf("by_status tidak sesuai: got %+v, want pending=2 in_progress=1 done=1", got.Data.ByStatus)
 	}
 
-	// Verifikasi by_category (terurut total DESC, category_id ASC)
 	if len(got.Data.ByCategory) != 3 {
 		t.Fatalf("expected 3 categories in by_category, got %d", len(got.Data.ByCategory))
 	}
@@ -950,7 +941,6 @@ func TestAdminStatsEndpoint(t *testing.T) {
 		t.Fatalf("kategori urutan 3 tidak sesuai: %+v", got.Data.ByCategory[2])
 	}
 
-	// Verifikasi last_7_days (7 hari berurutan, hari ini = 2, 2 hari lalu = 1, lainnya = 0)
 	if len(got.Data.Last7Days) != 7 {
 		t.Fatalf("expected 7 entries in last_7_days, got %d", len(got.Data.Last7Days))
 	}
@@ -977,5 +967,183 @@ func TestAdminStatsEndpoint(t *testing.T) {
 				t.Fatalf("expected date %s total=0, got %d", expectedDate, entry.Total)
 			}
 		}
+	}
+}
+
+func TestComplaintAccessAndStatusGuard(t *testing.T) {
+	migrationsDir := filepath.Join("..", "..", "migrations")
+	dbFile := filepath.Join(t.TempDir(), "test_complaint_guards.db")
+	t.Setenv("DB_PATH", dbFile)
+	t.Setenv("JWT_SECRET", "test-secret-jwt-laporrt-2026")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+
+	cfg := config.Load()
+	db, err := config.NewSQLite(cfg)
+	if err != nil {
+		t.Fatalf("gagal membuka sqlite test: %v", err)
+	}
+	defer db.Close()
+
+	if err := config.RunMigrations(db, migrationsDir); err != nil {
+		t.Fatalf("gagal migrasi sqlite test: %v", err)
+	}
+
+	if _, err := db.Exec(`
+		INSERT INTO categories (name, is_active, created_at, updated_at)
+		VALUES ('Infrastruktur & Jalan', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`); err != nil {
+		t.Fatalf("gagal seed kategori: %v", err)
+	}
+
+	router := newRouter(cfg, db)
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var reqBody []byte
+		if body != nil {
+			reqBody, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(reqBody))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	registerAndLogin := func(name, house, username string, isAdmin bool) string {
+		doReq(http.MethodPost, "/api/v1/auth/register", "", map[string]string{
+			"name":         name,
+			"house_number": house,
+			"username":     username,
+			"password":     "password123",
+		})
+		if isAdmin {
+			if _, err := db.Exec(`UPDATE users SET role = 'admin' WHERE username = ?`, username); err != nil {
+				t.Fatalf("gagal set role admin: %v", err)
+			}
+		}
+		res := doReq(http.MethodPost, "/api/v1/auth/login", "", map[string]string{
+			"username": username,
+			"password": "password123",
+		})
+		var auth struct {
+			Data struct {
+				Token string `json:"token"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &auth); err != nil || auth.Data.Token == "" {
+			t.Fatalf("gagal login %s: %s", username, res.Body.String())
+		}
+		return auth.Data.Token
+	}
+
+	wargaAToken := registerAndLogin("Warga A", "A-01", "warga.guard.a", false)
+	wargaBToken := registerAndLogin("Warga B", "B-02", "warga.guard.b", false)
+	adminToken := registerAndLogin("Pak RT", "A-00", "admin.guard", true)
+
+	// Warga B membuat 1 pengaduan (status awal: pending)
+	recCreate := doReq(http.MethodPost, "/api/v1/complaints", wargaBToken, map[string]any{
+		"category_id": 1,
+		"title":       "Pipa air bocor di depan Blok B",
+		"body":        "Air mengalir terus ke jalan sejak pagi.",
+	})
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("gagal buat aduan Warga B: %d (%s)", recCreate.Code, recCreate.Body.String())
+	}
+	var created struct {
+		Data struct {
+			ID int64 `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil || created.Data.ID == 0 {
+		t.Fatalf("gagal parse ID aduan: %s", recCreate.Body.String())
+	}
+
+	complaintPath := "/api/v1/complaints/" + strconv.FormatInt(created.Data.ID, 10)
+	statusPath := complaintPath + "/status"
+
+	// 1. Warga A tidak bisa membaca maupun mengubah aduan milik Warga B -> wajib 404 Not Found
+	recReadOther := doReq(http.MethodGet, complaintPath, wargaAToken, nil)
+	if recReadOther.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 Not Found saat Warga A baca aduan Warga B, got %d (%s)", recReadOther.Code, recReadOther.Body.String())
+	}
+	if !strings.Contains(recReadOther.Body.String(), "Pengaduan tidak ditemukan") {
+		t.Fatalf("pesan error 404 tidak sesuai kontrak: %s", recReadOther.Body.String())
+	}
+
+	recEditOther := doReq(http.MethodPatch, complaintPath, wargaAToken, map[string]string{
+		"title": "Judul diubah warga lain",
+	})
+	if recEditOther.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 Not Found saat Warga A ubah aduan Warga B, got %d (%s)", recEditOther.Code, recEditOther.Body.String())
+	}
+	if !strings.Contains(recEditOther.Body.String(), "Pengaduan tidak ditemukan") {
+		t.Fatalf("pesan error 404 PATCH tidak sesuai kontrak: %s", recEditOther.Body.String())
+	}
+
+	// Pemilik asli (Warga B) tetap bisa membaca aduannya sendiri -> 200 OK
+	if rec := doReq(http.MethodGet, complaintPath, wargaBToken, nil); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK saat pemilik baca aduannya sendiri, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// 2. Warga tidak bisa mengubah status pengaduan -> wajib 403 Forbidden
+	for _, token := range []string{wargaBToken, wargaAToken} {
+		recStatusByResident := doReq(http.MethodPatch, statusPath, token, map[string]string{
+			"status": "in_progress",
+		})
+		if recStatusByResident.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden saat warga ubah status, got %d (%s)", recStatusByResident.Code, recStatusByResident.Body.String())
+		}
+		if !strings.Contains(recStatusByResident.Body.String(), "Hanya admin yang dapat mengubah status pengaduan") {
+			t.Fatalf("pesan error 403 tidak sesuai kontrak: %s", recStatusByResident.Body.String())
+		}
+	}
+
+	// Admin juga tidak boleh mengubah isi pengaduan warga -> wajib 403 Forbidden
+	recAdminEdit := doReq(http.MethodPatch, complaintPath, adminToken, map[string]string{
+		"title": "Admin mencoba edit isi aduan",
+	})
+	if recAdminEdit.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden saat admin ubah isi aduan, got %d (%s)", recAdminEdit.Code, recAdminEdit.Body.String())
+	}
+	if !strings.Contains(recAdminEdit.Body.String(), "Admin tidak dapat mengubah isi pengaduan warga") {
+		t.Fatalf("pesan error 403 admin edit tidak sesuai kontrak: %s", recAdminEdit.Body.String())
+	}
+
+	// 3. Warga B masih bisa mengubah aduannya saat status masih pending -> 200 OK
+	recEditPending := doReq(http.MethodPatch, complaintPath, wargaBToken, map[string]string{
+		"title": "Pipa air bocor di depan rumah B-02",
+	})
+	if recEditPending.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK saat pemilik ubah aduan berstatus pending, got %d (%s)", recEditPending.Code, recEditPending.Body.String())
+	}
+
+	// Admin mengubah status aduan menjadi in_progress -> 200 OK
+	recInProgress := doReq(http.MethodPatch, statusPath, adminToken, map[string]string{
+		"status": "in_progress",
+	})
+	if recInProgress.Code != http.StatusOK {
+		t.Fatalf("gagal ubah status ke in_progress oleh admin: %d (%s)", recInProgress.Code, recInProgress.Body.String())
+	}
+
+	// Warga B tidak bisa mengubah aduan yang sudah in_progress -> wajib 409 Conflict
+	recEditInProgress := doReq(http.MethodPatch, complaintPath, wargaBToken, map[string]string{
+		"body": "Coba edit padahal sudah diproses",
+	})
+	if recEditInProgress.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict saat warga ubah aduan in_progress, got %d (%s)", recEditInProgress.Code, recEditInProgress.Body.String())
+	}
+	if !strings.Contains(recEditInProgress.Body.String(), "Pengaduan yang sudah diproses atau selesai tidak dapat diubah") {
+		t.Fatalf("pesan error 409 tidak sesuai kontrak: %s", recEditInProgress.Body.String())
+	}
+
+	// Admin menyelesaikan aduan (done) -> Warga B tetap ditolak 409 Conflict jika mencoba edit
+	if rec := doReq(http.MethodPatch, statusPath, adminToken, map[string]string{"status": "done"}); rec.Code != http.StatusOK {
+		t.Fatalf("gagal ubah status ke done oleh admin: %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPatch, complaintPath, wargaBToken, map[string]string{"title": "Edit setelah done"}); rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict saat warga ubah aduan done, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }
