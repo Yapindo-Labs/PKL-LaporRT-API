@@ -1,0 +1,20 @@
+meta {
+  name: Register Resident
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/auth/register
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "name": "Budi Santoso",
+    "house_number": "A-12",
+    "username": "budi.santoso",
+    "password": "password123"
+  }
+}

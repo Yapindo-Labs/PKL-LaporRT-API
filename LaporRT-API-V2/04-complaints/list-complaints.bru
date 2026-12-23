@@ -1,0 +1,23 @@
+meta {
+  name: List Complaints
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/complaints?page=1&per_page=10
+  body: none
+  auth: bearer
+}
+
+params:query {
+  page: 1
+  per_page: 10
+  ~status: pending
+  ~category_id: 1
+  ~q: lampu
+}
+
+auth:bearer {
+  token: {{residentToken}}
+}

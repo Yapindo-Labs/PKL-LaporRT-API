@@ -1,0 +1,23 @@
+meta {
+  name: Update Complaint
+  type: http
+  seq: 4
+}
+
+patch {
+  url: {{baseUrl}}/complaints/1
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{residentToken}}
+}
+
+body:json {
+  {
+    "category_id": 1,
+    "title": "Lampu PJU mati di depan rumah A-10",
+    "body": "Lampu jalan mati total sejak malam Selasa."
+  }
+}
